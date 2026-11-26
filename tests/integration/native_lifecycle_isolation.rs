@@ -59,7 +59,6 @@ async fn plain_child_inside_ancestor_git_is_refused() {
         notebook: None,
         create_notebook: true,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Config::default()
     })
     .expect("client");
@@ -147,7 +146,6 @@ async fn malformed_child_inside_committed_ancestor_is_isolated() {
         notebook: None,
         create_notebook: true,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Default::default()
     })
     .expect("client");
@@ -155,7 +153,6 @@ async fn malformed_child_inside_committed_ancestor_is_isolated() {
         notebook: None,
         create_notebook: false,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Default::default()
     })
     .expect("disabled client");

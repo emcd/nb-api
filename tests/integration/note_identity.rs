@@ -11,7 +11,6 @@ fn config_for(env: &NbTestEnv) -> Config {
         notebook: Some(env.notebook().to_string()),
         create_notebook: false,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Config::default()
     }
 }
@@ -472,10 +471,15 @@ async fn list_empty_subfolder_with_parent_index_succeeds() {
             vec!["proposal.md", "specifications"]
         );
         let out = client
-            .list_notes(Some("proposals/7/specifications"), &[], None, None)
+            .list_notes_typed(
+                Some("proposals/7/specifications"),
+                &[],
+                None,
+                None,
+            )
             .await
             .expect("empty subfolder lists");
-        assert!(out.contains("0 items"), "{out:?}");
+        assert!(out.is_empty(), "{out:?}");
     })
     .await;
 }

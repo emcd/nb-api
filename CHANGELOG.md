@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Removed
+
+- **BREAKING**: the `nb`-backed verbatim `String` surfaces
+  (`list_notebooks`, `list_notes`, `list_folders`, `list_tasks`,
+  `search_notes`). Typed replacements: `list_notebook_names`
+  (sorted names only; no text rendering equivalent by design),
+  `list_notes_typed`, `list_folders_typed`, `list_tasks_typed`,
+  `search_notes_typed`. Parameter shapes are unchanged; output is
+  now `Vec<ListEntry>` (or `Vec<String>` for notebook names) with
+  native scope/query/filter semantics (leading slashes fail closed
+  as `NotFound`, empty scopes return empty lists).
+- **BREAKING**: `Config::disable_git_signing` is removed (it only
+  fed the deleted `nb` spawn env; library git ops never sign).
+  Delete the field from `Config` literals. Downstream
+  (`nb-mcp-server`): also drop the `convert` argument threading
+  (`ImportArgs.convert` and both `import_note` pass-throughs — see
+  the S2 removal of `convert`) and migrate the retired-surface
+  `text_result` call sites above to a `ListEntry` rendering of your
+  own (exact sites and scope/query/filter deltas: see the S3
+  `nb-mcp-audit.md` in the cutover change).
+
 ## [0.4.5] - 2026-11-14
 
 ### Fixed

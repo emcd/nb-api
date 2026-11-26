@@ -1,6 +1,7 @@
 # nb-api
 
-Typed Rust interface to the [nb](https://github.com/xwmx/nb) note-taking CLI.
+Typed Rust interface to [nb](https://github.com/xwmx/nb) notebooks,
+implemented natively (no `nb` subprocess in production paths).
 
 ## Purpose
 
@@ -9,7 +10,10 @@ Reads resolve natively from the notebook filesystem plus `.index` scans
 inside a process-shared gate — spawning zero `nb` subprocesses — with
 side-effect-free notebook discovery (missing notebooks are terminal
 `NotFound`, never created). Writes are collect-then-commit Git
-transactions; notebook management commands shell out to `nb`.
+transactions (git subprocesses with env scrubbing stay). The `nb` CLI
+is needed only for the retained true-oracle test harness (its
+dedicated profile lands with the cutover's validation section);
+`~/.nbrc` evaluation is opt-in (`EvaluateNbrc`).
 Pre-1.0 breaking changes ship without compatibility surface: opting
 into a release means opting into its behavior.
 
@@ -27,7 +31,11 @@ consumers that need JSON Schema generation (e.g., MCP tool parameters).
 
 ### Prerequisites
 
-Install `nb` by following the official instructions:
+Runtime: Git (library git ops shell out with env scrubbing; no
+`nb` subprocess runs in production paths). The `nb` CLI
+(7.24.0) is needed only to run the retained true-oracle test
+harness — library consumers do not install it:
+
 [nb installation guide](https://github.com/xwmx/nb#installation).
 
 ### Usage
@@ -36,14 +44,14 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-nb-api = "0.4"
+nb-api = "0.5"
 ```
 
 With optional JSON Schema support:
 
 ```toml
 [dependencies]
-nb-api = { version = "0.4", features = ["schemars"] }
+nb-api = { version = "0.5", features = ["schemars"] }
 ```
 
 ### Example
@@ -72,15 +80,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shown = client.show_note("docs/…", None).await?;
     println!("{}", shown.fingerprint);
 
-    // Search notes
-    let results = client.search_notes(
+    // Search notes (typed)
+    let results = client.search_notes_typed(
         &["API".to_string()],
         nb_api::SearchMode::Any,
         &[],
         None,
         None,
     ).await?;
-    println!("{}", results);
+    println!("{}", results.len());
 
     Ok(())
 }
@@ -94,8 +102,11 @@ on `Transaction` with one-shot `NbClient` wrappers that return
 [`CommitOutcome`]. Structured reads (`show_note`, `show_note_lines`,
 `search_note_lines`, `read_note_source_bytes`, `show_notebook_status`)
 and the typed list/search/task/todo surfaces never spawn `nb`; the
-legacy `String` list/search surfaces keep their verbatim `nb`-backed
-rendering. `edit_note` / `EditMode` are **removed** — use
+verbatim `String` list/search surfaces (`list_notebooks`,
+`list_notes`, `list_folders`, `list_tasks`, `search_notes`) are
+**removed** — use `list_notebook_names`, `list_notes_typed`,
+`list_folders_typed`, `list_tasks_typed`, `search_notes_typed`.
+`edit_note` / `EditMode` are **removed** — use
 `replace_note_body`, `edit_note_substring`, or `edit_note_lines`.
 Kind mismatches fail typed [`NbError::WrongKind`] (accepted-kinds
 set, actual kind, canonical selector) instead of string-matched
@@ -131,11 +142,10 @@ post-write selector derivation for cross-process safety.
 | `delete_note` | Delete a note |
 | `move_note` | Move or rename a note (folder destinations keep basename; numeric outcome) |
 | `classify` | Kind, path, and shadow-aware canonical selector for one id, no content read |
-| `list_notes` | List notes with optional filtering (verbatim `nb` output) |
-| `search_notes` | Full-text search with OR/AND semantics (verbatim `nb` output) |
 | `list_notes_typed` | Typed `ListEntry` notes in a scope: lexical order, tag/limit filters, zero `nb` spawns |
 | `search_notes_typed` | Typed case-insensitive title/body search, recursive, zero `nb` spawns |
 | `list_folders_typed` | Typed `Folder` entries for direct child directories |
+| `list_notebook_names` | Sorted notebook names (no text-rendering equivalent) |
 
 ### Todos
 
@@ -144,7 +154,6 @@ post-write selector derivation for cross-process safety.
 | `add_todo` | Create a todo item with optional checklist |
 | `mark_task_done` | Mark a todo (or specific task) as complete |
 | `unmark_task_done` | Reopen a completed todo (or specific task) |
-| `list_tasks` | List checklist items within todos, with optional status filter (verbatim `nb` output) |
 | `list_tasks_typed` | Typed per-item `ListEntry` values with `#task-<n>` fragment selectors, optional status filter |
 | `list_todos` | Typed per-file `TodoSummary` values with counts and explicit open/closed state |
 
@@ -153,18 +162,16 @@ post-write selector derivation for cross-process safety.
 | Method | Description |
 |--------|-------------|
 | `add_bookmark` | Save a URL as a bookmark |
-| `import_note` | Import a file or URL (**one-shot only**, not a plan op) |
-| `list_folders` | List folders in a notebook |
+| `import_note` | Import a local file as a note (path-typed source, file-only, no `convert`) |
 | `add_folder` | Create a folder |
-| `list_notebooks` | List available notebooks |
-| `show_notebook_status` | Show notebook status |
+| `show_notebook_status` | Show notebook status (native git porcelain) |
 | `show_notebook_path` | Get the filesystem path for a notebook |
 
 ### Types
 
 | Type | Description |
 |------|-------------|
-| `NbClient` | Async client for invoking nb commands |
+| `NbClient` | Async native notebook client (git subprocesses only; `nb` solely for the true-oracle test harness) |
 | `Transaction` | Collect-then-commit plan; drop discards; `commit` validates-all / apply-all / ≤1 Git checkpoint |
 | `CommitOutcome` / `OpOutcome` | Structured commit results |
 | `ShowNote` / `ShowNoteLines` / `SearchNoteLines` | Structured read results |
@@ -192,14 +199,13 @@ post-write selector derivation for cross-process safety.
 
 ## Configuration
 
-`Config` contains only nb-relevant fields:
+`Config` contains only notebook-resolution and gate fields:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `notebook` | `Option<String>` | `None` | Default notebook name (overrides Git-derived fallback) |
 | `create_notebook` | `bool` | `true` | Automatically create missing notebooks |
 | `allow_top_level_notes` | `bool` | `false` | Allow notes at notebook root without a folder |
-| `disable_git_signing` | `bool` | `false` | Disable Git commit/tag signing for nb subprocesses |
 | `gate_timeout` | `Duration` | `60s` | Max wait on the process-shared gate queue and the `.index` lock |
 
 ### Notebook Resolution

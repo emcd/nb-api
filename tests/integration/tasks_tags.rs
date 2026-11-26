@@ -11,7 +11,6 @@ fn config_for(env: &NbTestEnv) -> Config {
         notebook: Some(env.notebook().to_string()),
         create_notebook: false,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Config::default()
     }
 }
@@ -47,33 +46,37 @@ async fn list_tasks_notebook_scope_covers_nested_folders() {
             .expect("nested todo");
 
         let all = client
-            .list_tasks(None, Some(TaskStatus::Open), true, None)
+            .list_tasks_typed(None, Some(TaskStatus::Open), true, None)
             .await
             .expect("recursive list");
-        assert!(all.contains("r1"), "{all:?}");
-        assert!(all.contains("n1"), "{all:?}");
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(all.iter().any(|e| e.path == "root.todo.md"), "{all:?}");
+        assert!(
+            all.iter().any(|e| e.path == "proj/nested.todo.md"),
+            "{all:?}"
+        );
 
         let shallow = client
-            .list_tasks(None, Some(TaskStatus::Open), false, None)
+            .list_tasks_typed(None, Some(TaskStatus::Open), false, None)
             .await
             .expect("shallow list");
-        assert!(shallow.contains("r1"), "{shallow:?}");
-        assert!(!shallow.contains("n1"), "{shallow:?}");
+        assert_eq!(shallow.len(), 1, "{shallow:?}");
+        assert_eq!(shallow[0].path, "root.todo.md");
     })
     .await;
 }
 
 /// Empty scope returns the empty signal, not an error.
 #[tokio::test]
-async fn list_tasks_empty_scope_returns_signal() {
+async fn list_tasks_empty_scope_returns_empty() {
     let env = NbTestEnv::new().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let out = client
-            .list_tasks(None, Some(TaskStatus::Open), true, None)
+            .list_tasks_typed(None, Some(TaskStatus::Open), true, None)
             .await
             .expect("empty list is Ok");
-        assert!(out.contains("0 open tasks"), "{out:?}");
+        assert!(out.is_empty(), "{out:?}");
     })
     .await;
 }

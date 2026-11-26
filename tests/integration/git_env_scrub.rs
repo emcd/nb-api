@@ -1,14 +1,18 @@
 //! Hermetic regression tests for child-env canonicalization at
-//! every spawn site in `nb-api`. `GIT_*` routing vars are stripped
-//! so hook/CI environments cannot redirect the child's repository;
-//! `TERM` is canonicalized so `nb` emits plain output regardless of
-//! the deployment terminal (see `nb-mcp-server:todos/mcp/64`).
+//! every `git` spawn site in `nb-api`. `GIT_*` routing vars are
+//! stripped so hook/CI environments cannot redirect the child's
+//! repository.
+//!
+//! (Pre-0.5.0 this module also covered the `NbClient::exec`
+//! `TERM=dumb` contract for spawned `nb` children; the native
+//! cutover removed `exec` and its `nb` children, so that test is
+//! gone with its vehicle. The remaining Spawn sites are `git`
+//! only.)
 //!
 //! Per the test-infrastructure specification, every subprocess
-//! spawn site in the crate requires a regression test. Currently
-//! two: `NbClient::exec` (every public method funnels through this)
-//! and `git_rev_parse` (the only direct `git` spawn). A future third
-//! spawn site requires a new test here.
+//! spawn site in the crate requires a regression test. Currently:
+//! the fixture's `configure_std` (child-env blast-by-prefix) and
+//! `git_rev_parse` (the direct `git` spawn probe).
 //!
 //! No project repository config used by this reproduction; the
 //! `NbTestEnv` fixture provides an isolated `NB_DIR`.
@@ -22,14 +26,15 @@ use nb_api::testing::NbTestEnv;
 #[cfg(unix)]
 use nb_api::{Config, NbClient};
 
-/// Every `NbClient` public method funnels through `NbClient::exec`.
-/// A successful `nb status` (which internally invokes `git status` on
-/// the notebook's git repo) under a leaked `GIT_DIR=/poison` proves
-/// the spawn site stripped the poison before exec.
+/// Every `NbClient` public method funnels through the native
+/// pipeline (no `nb` spawns remain after the 0.5.0 cutover).
+/// A successful native `show_notebook_status` (porcelain via the
+/// local `git` spawn) under a leaked `GIT_DIR=/poison` proves the
+/// git spawn site stripped the poison before exec.
 ///
-/// Unix-only: `show_notebook_status` spawns the qualified-selector
-/// `nb scratch: status`, which nb 7.24.0 cannot run under Git Bash on
-/// Windows (path-in-regex bug, see todos/api/9).
+/// Unix-only: `show_notebook_status` reads the notebook git repo,
+/// which nb 7.24.0's background checkpoint races under Git Bash on
+/// Windows (see todos/api/9).
 #[cfg(unix)]
 #[tokio::test]
 async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
@@ -103,70 +108,4 @@ fn git_rev_parse_does_not_inherit_leaked_git_dir() {
             toplevel.display()
         );
     });
-}
-
-/// `NbClient::exec` canonicalizes the child terminal: even with a
-/// color-advertising `TERM` in the parent process, the spawned `nb`
-/// observes `TERM=dumb`, so its output never depends on the
-/// deployment terminal. The `--no-color` flags and ANSI stripper
-/// remain as defense in depth; this test pins the spawn contract
-/// directly via a shim that echoes its own `TERM`.
-///
-/// Unix-only: relies on `PATH` lookup of `nb` plus an
-/// executable-bit shell shim.
-#[cfg(unix)]
-#[tokio::test]
-async fn nb_client_exec_canonicalizes_child_term() {
-    use std::os::unix::fs::PermissionsExt;
-
-    use crate::common::{EnvSnapshot, with_isolated_env};
-    let env = NbTestEnv::new().expect("fixture initialization");
-    with_isolated_env(&env, false, || async {
-        let _term_snap = EnvSnapshot::capture(&["TERM"]);
-        let shim_dir = tempfile::Builder::new()
-            .prefix("nb-term-")
-            .tempdir()
-            .expect("shim dir");
-        std::fs::write(
-            shim_dir.path().join("nb"),
-            "#!/bin/sh\nprintf 'TERM=%s\\n' \"$TERM\"\n",
-        )
-        .expect("shim script");
-        std::fs::set_permissions(
-            shim_dir.path().join("nb"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod shim");
-        let path_var = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![shim_dir.path().to_path_buf()];
-        paths.extend(std::env::split_paths(&path_var));
-        // SAFETY: serialized by ENV_LOCK inside `with_isolated_env`;
-        // both snapshots restore on scope exit.
-        unsafe {
-            std::env::set_var(
-                "PATH",
-                std::env::join_paths(paths).expect("join PATH"),
-            );
-            std::env::set_var("TERM", "xterm-256color");
-        }
-        let client = NbClient::new(&Config {
-            notebook: Some(env.notebook().to_string()),
-            create_notebook: false,
-            ..Config::default()
-        })
-        .expect("client construction");
-        let output = client
-            .list_notebooks()
-            .await
-            .expect("shimmed exec succeeds");
-        assert!(
-            output.contains("TERM=dumb"),
-            "child must observe canonical TERM=dumb, got: {output:?}"
-        );
-        assert!(
-            !output.contains("xterm"),
-            "parent TERM leaked into child: {output:?}"
-        );
-    })
-    .await;
 }

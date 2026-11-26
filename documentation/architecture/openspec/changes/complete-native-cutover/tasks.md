@@ -19,8 +19,8 @@
 
 ## 3. String surface retirement
 
-- [ ] 3.1 Remove `nb`-backed String methods (`list_notebooks`, `list_notes`, `list_folders`, `list_tasks`, `search_notes`); add typed `list_notebook_names`; document each retired method's typed replacement
-- [ ] 3.2 Audit `nb-mcp-server` call sites: record exact impacted String, lifecycle, import, and `convert` call sites with migration disposition for each, including scope/query/filter deltas, in the change
+- [x] 3.1 Remove `nb`-backed String methods (`list_notebooks`, `list_notes`, `list_folders`, `list_tasks`, `search_notes`); add typed `list_notebook_names`; document each retired method's typed replacement
+- [x] 3.2 Audit `nb-mcp-server` call sites: record exact impacted String, lifecycle, import, and `convert` call sites with migration disposition for each, including scope/query/filter deltas, in the change
 
 ## 4. Machinery removal and test conversion
 

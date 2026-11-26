@@ -1,12 +1,5 @@
-use std::collections::VecDeque;
-
-use crate::argv::{
-    child_folder_names, empty_tasks_signal, is_empty_tasks_error,
-    normalize_folder, tasks_scope, todos_tasks_command_args,
-};
 use crate::error::NbError;
 use crate::fingerprint::Fingerprint;
-use crate::output::strip_empty_result_hint;
 use crate::transaction;
 use crate::transaction::Transaction;
 use crate::types::{CommitOutcome, LineEdit, NoteTarget, Occurrence};
@@ -299,64 +292,6 @@ impl NbClient {
         tx.commit().await
     }
 
-    /// Lists checklist items within todos.
-    ///
-    /// Invokes `nb todos tasks` per scope. The method enumerates
-    /// the checklist items within todos (and recursively into
-    /// subfolders when `recursive = true`), filtered by
-    /// `status` if provided. An empty scope returns the empty
-    /// signal (`0 open tasks.`) rather than an error. A future
-    /// `list_todos` method for the todo **container** listing
-    /// (invoking `nb todos`) is tracked at
-    /// `nb-api:todos/api/5` (deferred to `0.5.0`).
-    pub async fn list_tasks(
-        &self,
-        folder: Option<&str>,
-        status: Option<TaskStatus>,
-        recursive: bool,
-        notebook: Option<&str>,
-    ) -> Result<String, NbError> {
-        validate_folder_option(folder)?;
-        let (notebook, _root) = self.resolve_notebook(notebook).await?;
-        let folder = folder.map(normalize_folder);
-        let scopes = if recursive {
-            self.tasks_scopes_recursive(&notebook, folder.as_deref())
-                .await?
-        } else {
-            vec![tasks_scope(&notebook, folder.as_deref())]
-        };
-
-        let mut outputs: Vec<String> = Vec::new();
-        let mut saw_empty = false;
-        let mut empty_signal: Option<String> = None;
-        for scope in scopes {
-            match self.exec_vec(todos_tasks_command_args(scope, status)).await
-            {
-                Ok(output) => {
-                    let output = output.trim();
-                    if !output.is_empty() {
-                        outputs.push(output.to_string());
-                    }
-                },
-                Err(NbError::CommandFailed { stderr, .. })
-                    if is_empty_tasks_error(&stderr) =>
-                {
-                    saw_empty = true;
-                    empty_signal = Some(empty_tasks_signal(&stderr));
-                },
-                Err(err) => return Err(err),
-            }
-        }
-        if outputs.is_empty() && saw_empty {
-            // An empty scope is an empty list, not a failure: return
-            // the normalized empty signal (`0 open tasks.`) so
-            // callers can enumerate todos notebook-wide without
-            // treating "no tasks here" as an error.
-            return Ok(empty_signal.unwrap_or_default());
-        }
-        Ok(outputs.join("\n"))
-    }
-
     /// Lists todo checklist items natively: one [`crate::ListEntry`]
     /// per `- [ ]` / `- [x]` / `- [X]` item in `.todo.md` files
     /// under the scope (recursive iff set), in file order with
@@ -528,38 +463,6 @@ impl NbClient {
         })
         .await
     }
-
-    async fn tasks_scopes_recursive(
-        &self,
-        notebook: &str,
-        folder: Option<&str>,
-    ) -> Result<Vec<String>, NbError> {
-        let notebook_root = self.show_notebook_path(Some(notebook)).await?;
-        let start = folder.unwrap_or_default().to_string();
-        let mut queue = VecDeque::new();
-        queue.push_back(start.clone());
-
-        let mut scopes = vec![tasks_scope(notebook, folder)];
-        while let Some(current) = queue.pop_front() {
-            let base = if current.is_empty() {
-                notebook_root.clone()
-            } else {
-                notebook_root.join(&current)
-            };
-            let children = child_folder_names(&base)?;
-            for child in children {
-                let next = if current.is_empty() {
-                    child
-                } else {
-                    format!("{}/{}", current, child)
-                };
-                scopes.push(tasks_scope(notebook, Some(&next)));
-                queue.push_back(next);
-            }
-        }
-        Ok(scopes)
-    }
-
     /// Creates a bookmark (one-shot transaction; nb-mangled filename).
     pub async fn add_bookmark(
         &self,
@@ -577,38 +480,6 @@ impl NbClient {
             tx.add_bookmark(&path, url, title, tags, comment)
         })
         .await
-    }
-
-    /// Lists folders in a notebook.
-    pub async fn list_folders(
-        &self,
-        parent: Option<&str>,
-        notebook: Option<&str>,
-    ) -> Result<String, NbError> {
-        let mut args = vec!["list".to_string()];
-        validate_folder_option(parent)?;
-
-        let (notebook, _root) = self.resolve_notebook(notebook).await?;
-        let path = match parent {
-            Some(p) => format!("{}:{}/", notebook, p),
-            None => format!("{}:", notebook),
-        };
-        args.push(path);
-
-        // Filter to only show folders
-        args.push("--type".to_string());
-        args.push("folder".to_string());
-        args.push("--no-color".to_string());
-
-        // Strip the trailing usage/help hint block from empty
-        // results (`0 folders.` followed by `Import a file:`,
-        // `Help information:`). Detection keys off the
-        // empty-result signal per the `output-behavior`
-        // specification. See `output.rs` for the helper's
-        // contract.
-        self.exec_vec(args)
-            .await
-            .map(|output| strip_empty_result_hint(&output))
     }
 
     /// Lists folders in a notebook as typed entries: one

@@ -4,7 +4,6 @@ use super::lifecycle::{
     CreateMode, Probe, create_notebook_dir_at, notebook_dir_from_env,
     notebook_root_dir, probe_notebook_dir,
 };
-use crate::argv::search_command_args;
 use crate::error::NbError;
 use crate::fingerprint;
 use crate::gate;
@@ -12,7 +11,6 @@ use crate::lines::{
     document_lines, note_line_from_body_line, require_contiguous_body,
     search_lines,
 };
-use crate::output::strip_empty_result_hint;
 use crate::parser::{ParseContext, parse};
 use crate::types::{
     BodyFragment, NoteTarget, SearchNoteLines, ShowNote, ShowNoteLines,
@@ -43,13 +41,6 @@ impl NbClient {
             Ok(status)
         })
         .await
-    }
-
-    /// Lists available notebooks.
-    pub async fn list_notebooks(&self) -> Result<String, NbError> {
-        let _g = gate::acquire_global(self.gate_timeout).await?;
-        // Use --no-color to avoid ANSI escape codes
-        self.exec(&["notebooks", "--no-color"]).await
     }
 
     /// Lists notebook names natively: sorted names of valid
@@ -613,83 +604,6 @@ impl NbClient {
             hits,
             body_fingerprint: shown.fingerprint,
         })
-    }
-
-    /// Lists notes in a notebook or folder.
-    pub async fn list_notes(
-        &self,
-        folder: Option<&str>,
-        tags: &[String],
-        limit: Option<u32>,
-        notebook: Option<&str>,
-    ) -> Result<String, NbError> {
-        let mut args = Vec::new();
-        validate_folder_option(folder)?;
-
-        let (notebook, _root) = self.resolve_notebook(notebook).await?;
-        let cmd = match folder {
-            Some(f) => format!("{}:{}/", notebook, f),
-            None => format!("{}:", notebook),
-        };
-
-        args.push("list".to_string());
-        args.push(cmd);
-
-        // No color for parsing
-        args.push("--no-color".to_string());
-
-        // Limit
-        if let Some(n) = limit {
-            args.push("-n".to_string());
-            args.push(n.to_string());
-        }
-
-        // Tags filter
-        for tag in tags {
-            args.push("--tags".to_string());
-            let tag_str = if tag.starts_with('#') {
-                tag.clone()
-            } else {
-                format!("#{}", tag)
-            };
-            args.push(tag_str);
-        }
-
-        // Strip the trailing usage/help hint block from empty
-        // results (`0 items.` followed by `Add a note:`,
-        // `Import a file:`, `Help information:`). Detection
-        // keys off the empty-result signal per the
-        // `output-behavior` specification. See `output.rs`
-        // for the helper's contract.
-        self.exec_vec(args)
-            .await
-            .map(|output| strip_empty_result_hint(&output))
-    }
-
-    /// Searches notes.
-    pub async fn search_notes(
-        &self,
-        queries: &[String],
-        mode: SearchMode,
-        tags: &[String],
-        folder: Option<&str>,
-        notebook: Option<&str>,
-    ) -> Result<String, NbError> {
-        validate_folder_option(folder)?;
-        if queries.is_empty() {
-            return Err(NbError::ValidationError {
-                reason: "at least one search query is required".to_string(),
-                location: None,
-            });
-        }
-
-        let (notebook, _root) = self.resolve_notebook(notebook).await?;
-        let scope = match folder {
-            Some(f) => format!("{}:{}/", notebook, f),
-            None => format!("{}:", notebook),
-        };
-        let args = search_command_args(scope, queries, mode, tags);
-        self.exec_vec(args).await
     }
 
     /// Searches notes natively: recursive text-file walk under the

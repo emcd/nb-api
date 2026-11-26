@@ -14,7 +14,6 @@ fn config_for(env: &NbTestEnv) -> Config {
         notebook: Some(env.notebook().to_string()),
         create_notebook: false,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Config::default()
     }
 }

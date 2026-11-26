@@ -17,7 +17,6 @@ fn config_for(
         notebook: Some(notebook.unwrap_or(env.notebook()).to_string()),
         create_notebook,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         ..Config::default()
     }
 }

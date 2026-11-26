@@ -1,8 +1,13 @@
-//! Typed Rust interface to the `nb` note-taking CLI.
+//! Typed Rust interface to `nb` notebooks, implemented natively.
 //!
-//! Handles notebook qualification, escaping, and output parsing.
-//! Wraps the `nb` CLI as a subprocess, providing async methods for
-//! all note-taking operations.
+//! Reads and writes resolve against the notebook filesystem plus
+//! `.index` scans under a process-shared gate — no `nb` subprocess
+//! is spawned in production code paths. Git subprocesses (with env
+//! scrubbing) remain. The `nb` CLI is needed only for the retained
+//! true-oracle test harness (its dedicated profile lands with the
+//! cutover's validation section), and `~/.nbrc`
+//! evaluation is opt-in (`ResolutionMode::EvaluateNbrc`, off by
+//! default).
 //!
 //! # Concurrency (0.3.0)
 //!
@@ -12,19 +17,16 @@
 //! values that resolve to the same repository share one gate. Cross-process
 //! `index.lock` wait is deferred.
 
-mod argv;
 mod client;
 mod error;
 pub mod fingerprint;
 mod gate;
 mod git;
 mod git_env;
-mod git_signing;
 mod lines;
 mod native;
 mod nb_program;
 mod nbrc;
-mod output;
 pub mod parser;
 pub(crate) mod scope;
 pub(crate) mod tokenizer;
@@ -70,8 +72,6 @@ pub struct Config {
     pub create_notebook: bool,
     /// Allow new notes to be created at notebook root.
     pub allow_top_level_notes: bool,
-    /// Disable Git commit and tag signing for `nb` subprocesses.
-    pub disable_git_signing: bool,
     /// How the notebook store is resolved from the environment and
     /// `~/.nbrc` (default: parse the rc when present, never execute).
     pub nbrc_mode: ResolutionMode,
@@ -85,7 +85,6 @@ impl Default for Config {
             notebook: None,
             create_notebook: true,
             allow_top_level_notes: false,
-            disable_git_signing: false,
             nbrc_mode: ResolutionMode::default(),
             gate_timeout: gate::DEFAULT_GATE_TIMEOUT,
         }
@@ -99,8 +98,6 @@ pub struct NbClient {
     default_notebook: Option<String>,
     /// Automatically create missing notebooks.
     create_notebook: bool,
-    /// Disable Git commit and tag signing for `nb` subprocesses.
-    disable_git_signing: bool,
     /// How the notebook store is resolved from the environment and
     /// `~/.nbrc` (default: parse the rc when present, never execute).
     nbrc_mode: ResolutionMode,

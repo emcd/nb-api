@@ -1,16 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::LazyLock;
-
-use regex::Regex;
-use tokio::process::Command;
 
 use crate::error::NbError;
 use crate::gate;
 use crate::git::derive_git_notebook_name;
-use crate::git_env::scrub_git_env;
-use crate::git_signing::apply_git_signing_env;
-use crate::nb_program::nb_program;
 use crate::transaction::Transaction;
 use crate::validate::{parse_qualified_selector, validate_notebook_name};
 use crate::{Config, NbClient};
@@ -18,21 +10,6 @@ use crate::{Config, NbClient};
 use super::lifecycle::{
     ensure_notebook_dir_at, notebook_dir_from_env_at, notebook_root_dir,
 };
-
-/// Regex to match ANSI/ISO 2022 escape sequences.
-///
-/// Covers:
-/// - Fe sequences: `ESC [@-Z\-_]` (single byte after ESC)
-/// - CSI sequences: `ESC [ ... m` (SGR colors, cursor control, etc.)
-/// - nF sequences: `ESC [ -/]* [0-~]` (character set designation like `ESC ( B`)
-static ANSI_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])").unwrap()
-});
-
-/// Strip ANSI escape sequences from text.
-fn strip_ansi(text: &str) -> String {
-    ANSI_REGEX.replace_all(text, "").into_owned()
-}
 
 const FOLDER_REQUIRED_MESSAGE: &str = "This server is configured to require `folder` for new notes. Use the `nb.mkdir` tool to create new folders and the `nb.folders` tool to list existing folders.";
 
@@ -51,7 +28,6 @@ impl NbClient {
         Ok(Self {
             default_notebook,
             create_notebook: config.create_notebook,
-            disable_git_signing: config.disable_git_signing,
             nbrc_mode: config.nbrc_mode,
             allow_top_level_notes: config.allow_top_level_notes,
             gate_timeout: config.gate_timeout,
@@ -241,95 +217,6 @@ impl NbClient {
             },
         )
     }
-
-    /// Executes an nb command and returns stdout.
-    pub(super) async fn exec(&self, args: &[&str]) -> Result<String, NbError> {
-        tracing::debug!(?args, "executing nb command");
-        // `nb_program` resolves `nb` to a spawnable absolute path on
-        // Windows (PATHEXT-aware: Rust std only finds `.exe` there and
-        // would miss a `nb.cmd` launcher). Unix keeps PATH resolution.
-        let mut command = Command::new(nb_program());
-        // Strip inherited `GIT_*` routing vars before chaining `.args` /
-        // `.env`. Without this, any caller invoking us from inside a
-        // git hook (pre-commit, pre-push, post-checkout) or CI runner
-        // propagates GIT_DIR / GIT_INDEX_FILE / GIT_COMMON_DIR /
-        // GIT_WORK_TREE / GIT_OBJECT_DIRECTORY /
-        // GIT_ALTERNATE_OBJECT_DIRECTORIES into the spawned `nb`,
-        // which is a bash script wrapping git — every git call inside
-        // nb then redirects to the parent repo instead of the
-        // notebook's repo. The blast-by-prefix also covers future
-        // GIT_* redirect vars without requiring a code change.
-        // See `nb-api:issues/3`. Do not remove.
-        scrub_git_env(&mut command);
-        // Canonicalize the child terminal: real `nb` 7.24.0 emits
-        // SGR sequences plus an `ESC ( B` residue on some code
-        // paths when `TERM` advertises color (e.g.
-        // `TERM=xterm-256color`), despite trailing `--no-color`
-        // flags, and it does not honor `NO_COLOR`. `TERM` unset
-        // and `TERM=dumb` both yield plain output; `dumb` is set
-        // (rather than removed) because it stays a valid terminfo
-        // entry for children that require `TERM` to exist. The
-        // `--no-color` flags and the ANSI stripper stay as defense
-        // in depth. See `nb-mcp-server:todos/mcp/64`.
-        command.env("TERM", "dumb");
-        command
-            .args(args)
-            .stdin(Stdio::null()) // Prevent TTY hangs
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if self.disable_git_signing {
-            apply_git_signing_env(&mut command);
-        }
-        let joined = format!("nb {}", args.join(" "));
-        let output = command
-            .spawn()
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    NbError::ExecutableNotFound {
-                        path: "nb".to_string(),
-                    }
-                } else {
-                    NbError::Io {
-                        path: PathBuf::from("nb"),
-                        source: e.into(),
-                    }
-                }
-            })?
-            .wait_with_output()
-            .await
-            .map_err(|e| NbError::Io {
-                path: PathBuf::from("nb"),
-                source: e.into(),
-            })?;
-
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            Ok(strip_ansi(&stdout))
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            // nb sometimes writes errors to stdout
-            let stderr_text = if stderr.is_empty() {
-                strip_ansi(&stdout)
-            } else {
-                strip_ansi(&stderr)
-            };
-            Err(NbError::CommandFailed {
-                command: joined,
-                stderr: stderr_text,
-                exit_code: output.status.code(),
-            })
-        }
-    }
-
-    /// Executes an nb command with dynamic arguments.
-    pub(super) async fn exec_vec(
-        &self,
-        args: Vec<String>,
-    ) -> Result<String, NbError> {
-        let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        self.exec(&args_ref).await
-    }
 }
 
 /// Test-only rendezvous inside the native gate hold.
@@ -508,7 +395,6 @@ mod native_gate_tests {
             notebook: Some("nb1".to_string()),
             create_notebook: false,
             allow_top_level_notes: true,
-            disable_git_signing: true,
             ..Default::default()
         })
         .expect("client");

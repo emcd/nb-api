@@ -15,7 +15,6 @@ fn config_for(env: &NbTestEnv, mode: ResolutionMode) -> Config {
         notebook: Some(env.notebook().to_string()),
         create_notebook: true,
         allow_top_level_notes: true,
-        disable_git_signing: true,
         nbrc_mode: mode,
         ..Config::default()
     }
