@@ -24,8 +24,8 @@
 
 ## 4. Machinery removal and test conversion
 
-- [ ] 4.1 Add purely-native layout and behavior assertions to the default suite, replacing `nb`-oracle differentials
-- [ ] 4.2 Add a dedicated Nextest profile running the retained true-`nb` oracle checks as the complete/extended suite
+- [x] 4.1 Add purely-native layout and behavior assertions to the default suite, replacing `nb`-oracle differentials
+- [x] 4.2 Add a dedicated Nextest profile running the retained true-`nb` oracle checks as the complete/extended suite
 - [ ] 4.3 Remove `exec`/`exec_vec`, `nb_program` resolution, and `nb`-only fixture spawns from production paths; retain `ExecutableNotFound` and the integration harness
 - [ ] 4.4 Re-evaluate the Windows-viability spike gating against the hermetic suite and record what remains
 

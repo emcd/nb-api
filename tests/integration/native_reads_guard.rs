@@ -11,15 +11,15 @@ use crate::native_reads_support::{
 
 /// Shadowed numeric ids fall back to the exact-path selector: when
 /// a literal file occupies the numeric form, emitting `nb:<id>`
-/// would point at the wrong entity. Root and folder cases, each
-/// with an explicit `nb` pair (`nb` resolves the shadowed file;
-/// native emits the exact path).
+/// would point at the wrong entity. Root and folder cases. The
+/// paired `nb` behavior lives in the ignored
+/// `oracle_pairs_for_shadowed_numeric_ids` twin (oracle set:
+/// extended profile only).
 #[tokio::test]
 async fn native_shadowed_numeric_ids_fall_back_to_exact_path() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
-        let oracle = NbOracle::new(&env);
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
         let nb = env.notebook();
@@ -48,19 +48,6 @@ async fn native_shadowed_numeric_ids_fall_back_to_exact_path() {
             native.show_note("1", None).await.expect("literal").path,
             "1".to_string()
         );
-        // Paired oracle: bare `1` is numeric in `nb` syntax, so
-        // `nb` resolves the slot while native resolves the literal
-        // file (step 0 wins).
-        assert_eq!(
-            oracle.resolve_path("1"),
-            Some(first.clone()),
-            "nb resolves the numeric slot"
-        );
-        assert_eq!(
-            oracle.resolve_path(&first),
-            Some(first.clone()),
-            "nb resolves the shadowed note by path"
-        );
 
         // Folder: slot `work/1` holds the seed's first work note; a
         // literal `work/1` shadows the numeric form.
@@ -83,9 +70,56 @@ async fn native_shadowed_numeric_ids_fall_back_to_exact_path() {
             format!("{nb}:{target}"),
             "shadowed folder numeric must fall back to the exact path"
         );
-        // `nb` addresses the folder literal too (no path-level
-        // divergence here); the specified divergence is the native
-        // exact-path selector above.
+    })
+    .await;
+}
+
+/// Oracle set: the paired `nb` behavior for shadowed numeric ids
+/// above (`nb` resolves the numeric slot; native resolves the
+/// literal and emits the exact path). Runs only in the extended
+/// oracle profile.
+#[ignore]
+#[tokio::test]
+async fn oracle_pairs_for_shadowed_numeric_ids() {
+    let env = NbTestEnv::new().expect("fixture");
+    with_isolated_env(&env, false, || async {
+        let native = NbClient::new(&config_for(&env)).expect("native");
+        let oracle = NbOracle::new(&env);
+        let root = env.nb_dir().join(env.notebook());
+        seed(&native, &root).await;
+
+        // Root: slot 1 holds the seed's first note; a literal `1`
+        // shadows the numeric form.
+        let first = std::fs::read_to_string(root.join(".index"))
+            .expect("read index")
+            .lines()
+            .next()
+            .expect("seeded index is non-empty")
+            .to_string();
+        std::fs::write(root.join("1"), "literal one\n").expect("literal 1");
+        assert_eq!(
+            oracle.resolve_path("1"),
+            Some(first.clone()),
+            "nb resolves the numeric slot"
+        );
+        assert_eq!(
+            oracle.resolve_path(&first),
+            Some(first),
+            "nb resolves the shadowed note by path"
+        );
+
+        // Folder: slot `work/1` holds the seed's first work note; a
+        // literal `work/1` shadows the numeric form. (The folder
+        // literal itself is setup, not asserted: `nb` addresses
+        // it in both worlds.)
+        let _work_first = std::fs::read_to_string(root.join("work/.index"))
+            .expect("read work index")
+            .lines()
+            .next()
+            .expect("seeded work index is non-empty")
+            .to_string();
+        std::fs::write(root.join("work/1"), "literal work one\n")
+            .expect("literal work/1");
         assert_eq!(
             oracle.resolve_path("work/1"),
             Some("work/1".to_string()),
@@ -140,7 +174,9 @@ async fn native_reads_never_create_notebooks() {
 
 /// Genuine I/O failures stay `Io` under the native flag: unreadable
 /// `.index` files and unreadable notes must not degrade into
-/// `NotFound` or skips.
+/// `NotFound` or skips. The paired `nb` behavior lives in the
+/// ignored `oracle_pairs_for_unreadable_files` twin (oracle set:
+/// extended profile only).
 ///
 /// Unix-only: relies on permission bits (root would still read
 /// through them, so the test self-skips when the files stay
@@ -150,10 +186,9 @@ async fn native_reads_never_create_notebooks() {
 async fn native_io_failures_are_not_not_found() {
     use std::os::unix::fs::PermissionsExt;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
-        let oracle = NbOracle::new(&env);
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
 
@@ -179,16 +214,10 @@ async fn native_io_failures_are_not_not_found() {
                 .expect_err("unreadable index must fail")
         );
         assert!(err.contains("Io"), "unreadable .index degraded: {err:?}");
-        // Paired oracle: `nb` also fails without a readable index.
-        assert!(
-            !oracle.show_ok(&format!("{}:1", env.notebook())),
-            "nb must not resolve through an unreadable .index"
-        );
         // The exact existing note itself stays readable, but
         // selector/numeric metadata requires the index: native
         // resolution-critical index reads propagate `Io` even when
-        // the note file is fine. `nb` also fails (it needs the
-        // index even for exact paths): pinned divergence.
+        // the note file is fine.
         let err = format!(
             "{:?}",
             native
@@ -197,10 +226,6 @@ async fn native_io_failures_are_not_not_found() {
                 .expect_err("exact show needs index metadata")
         );
         assert!(err.contains("Io"), "degraded: {err:?}");
-        assert!(
-            !oracle.show_ok("hello_title.md"),
-            "nb needs the index even for exact paths"
-        );
         std::fs::set_permissions(
             &index,
             std::fs::Permissions::from_mode(0o644),
@@ -228,7 +253,61 @@ async fn native_io_failures_are_not_not_found() {
                 .expect_err("unreadable note must fail")
         );
         assert!(err.contains("Io"), "unreadable note degraded: {err:?}");
-        // Paired oracle: `nb` also fails on the unreadable note.
+    })
+    .await;
+}
+
+/// Oracle set: the paired `nb` behavior for unreadable files
+/// above (`nb` also fails without a readable index, even for
+/// exact paths, and on unreadable notes). Runs only in the
+/// extended oracle profile.
+///
+/// Unix-only: relies on permission bits, mirroring the default test.
+#[cfg(unix)]
+#[ignore]
+#[tokio::test]
+async fn oracle_pairs_for_unreadable_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = NbTestEnv::new().expect("fixture");
+    with_isolated_env(&env, false, || async {
+        let native = NbClient::new(&config_for(&env)).expect("native");
+        let oracle = NbOracle::new(&env);
+        let root = env.nb_dir().join(env.notebook());
+        seed(&native, &root).await;
+
+        let index = root.join(".index");
+        std::fs::set_permissions(
+            &index,
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .expect("chmod index");
+        if std::fs::read(&index).is_ok() {
+            return;
+        }
+        assert!(
+            !oracle.show_ok(&format!("{}:1", env.notebook())),
+            "nb must not resolve through an unreadable .index"
+        );
+        assert!(
+            !oracle.show_ok("hello_title.md"),
+            "nb needs the index even for exact paths"
+        );
+        std::fs::set_permissions(
+            &index,
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .expect("restore index");
+
+        let note = root.join("hello_title.md");
+        std::fs::set_permissions(
+            &note,
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .expect("chmod note");
+        if std::fs::read(&note).is_ok() {
+            return;
+        }
         assert!(
             !oracle.show_ok("hello_title.md"),
             "nb must not resolve an unreadable note"

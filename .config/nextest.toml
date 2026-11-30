@@ -1,0 +1,31 @@
+# Nextest profiles for the native cutover's two-suite verification.
+#
+# Default suite (no profile): native assertions. True-`nb` oracle
+# comparisons are `#[ignore]`-gated (`oracle_*` in the integration
+# binary) and skipped here. Fixture hermeticity is still migrating:
+# converted tests build on `NbTestEnv::hermetic()` (zero `nb`
+# spawns including setup); the remaining `NbTestEnv::new()` tests
+# migrate with the restore batches, so "purely native" here means
+# assertions, not yet the whole fixture fleet.
+#
+# Extended oracle suite: the retained true-`nb` checks. Selection
+# happens on the command line — a profile name alone never
+# includes ignored tests — with a filter matching exactly the
+# classified oracle set (never blanket historical ignored probes):
+#
+#   cargo nextest run --locked --all-features --profile oracle \
+#     --run-ignored all -E 'test(oracle_)' --no-tests=fail
+#
+# `--run-ignored all` includes the `#[ignore]`-gated oracle tests;
+# `-E 'test(oracle_)'` selects exactly them (interop twins carry the
+# same prefix); `--no-tests=fail` fails visibly when the selection
+# is empty and when `nb` is missing (spawn failure, not skip).
+#
+# Complete verification is the union of the default command and the
+# extended command above — two invocations, documented as a union,
+# never one ambiguous run.
+
+[profile.oracle]
+# Collect all oracle evidence in one run instead of stopping at
+# the first divergence.
+fail-fast = false

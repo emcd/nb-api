@@ -630,13 +630,12 @@ async fn native_lifecycle_spawns_no_nb() {
     assert_quiet("path");
 }
 
-/// An `nb`-created notebook resolves natively (no `nb` spawned for
-/// resolution itself; only fixture setup uses `nb` here).
-/// Oracle set: requires the `nb`-provisioned fixture, so it runs
-/// only in the extended profile.
+/// Oracle set: an `nb`-created notebook resolves natively (no
+/// `nb` spawned for resolution itself; only fixture setup uses
+/// `nb` here). Runs only in the extended oracle profile.
 #[ignore]
 #[tokio::test]
-async fn interop_nb_created_notebook_resolves_natively() {
+async fn oracle_interop_nb_created_notebook_resolves_natively() {
     let env = NbTestEnv::new().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
@@ -657,11 +656,11 @@ async fn interop_nb_created_notebook_resolves_natively() {
     .await;
 }
 
-/// A natively created notebook opens in true `nb`.
-/// Extended oracle suite only: spawns the real CLI.
+/// Oracle set: a natively created notebook opens in true `nb`.
+/// Runs only in the extended oracle profile (spawns the real CLI).
 #[ignore]
 #[tokio::test]
-async fn interop_native_created_notebook_opens_in_nb() {
+async fn oracle_interop_native_created_notebook_opens_in_nb() {
     let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for_create(&env)).expect("client");
