@@ -34,7 +34,7 @@ use nb_api::testing::NbTestEnv;
 #[test]
 #[ignore]
 fn probe_dump() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
 
     // Discover the NB_DIR layout
     let nb_dir: PathBuf = env.nb_dir().to_path_buf();

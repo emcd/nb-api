@@ -69,7 +69,7 @@ fn add_note_with_type(
 #[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_md_extension() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -98,7 +98,7 @@ async fn show_accepts_md_extension() {
 #[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_txt_extension() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -124,7 +124,7 @@ async fn show_accepts_txt_extension() {
 #[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_org_extension() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -150,7 +150,7 @@ async fn show_accepts_org_extension() {
 #[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_text_extension() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -189,7 +189,7 @@ async fn show_accepts_todo_via_md_extension() {
     // canonical classification; this test verifies the API
     // accepts todos without depending on the specific
     // `--type` reporting, which is `nb` version-dependent.
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -222,7 +222,7 @@ async fn show_accepts_source_data_markup_extensions() {
     // `show`. Classification via `nb show --type text` delegates
     // the "what is text" decision to `nb` itself, so the API
     // accepts whatever `nb` considers text.
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -290,7 +290,7 @@ async fn show_accepts_uppercase_extension_via_native_classification() {
     // text by `nb show --type text`. The semantic check accepts
     // it without the API needing to maintain a case-normalized
     // whitelist.
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -323,7 +323,7 @@ async fn show_accepts_extensionless_file() {
     // `nb` treats extensionless files as text by default
     // (`nb show --type text` returns 0 for extensionless
     // selectors). The semantic check accepts them.
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -363,7 +363,7 @@ async fn show_rejects_audio_extension() {
     // to the `nb`-reported extension. This is the canonical
     // "non-textual extension rejected" path; `.zip` is exercised
     // in a separate test for the same reason.
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -394,7 +394,7 @@ async fn show_rejects_audio_extension() {
 #[cfg(unix)]
 #[tokio::test]
 async fn show_rejects_zip_extension() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -424,7 +424,7 @@ async fn show_rejects_zip_extension() {
 
 #[tokio::test]
 async fn show_rejects_folder_selector() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -461,7 +461,7 @@ async fn show_probe_failure_falls_through_to_command_failed() {
     // the show method MUST fall through to the original read so
     // the existing missing-selector diagnostic is preserved. The
     // probe error MUST NOT be substituted with UnsupportedShowTarget.
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -503,7 +503,7 @@ async fn show_probe_failure_falls_through_to_command_failed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn show_probe_sweep_over_mixed_items() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -556,7 +556,7 @@ async fn show_probe_sweep_over_mixed_items() {
 /// into the diagnostic.
 #[tokio::test]
 async fn show_note_missing_selector_notfound_carries_qualified_id_verbatim() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -598,7 +598,7 @@ async fn show_note_missing_selector_notfound_carries_qualified_id_verbatim() {
 #[tokio::test]
 async fn show_note_nonexistent_notebook_returns_not_found_when_create_disabled()
  {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -644,7 +644,7 @@ async fn show_note_nonexistent_notebook_returns_not_found_when_create_disabled()
 #[tokio::test]
 async fn show_note_qualified_selector_nonexistent_notebook_propagates_typed_not_found()
  {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -702,7 +702,7 @@ async fn show_note_qualified_selector_nonexistent_notebook_propagates_typed_not_
 
 #[tokio::test]
 async fn show_notebook_path_without_nb_dir_uses_default_store() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         // Drop NB_DIR so resolution falls back to the default
         // store: no refusal, no shell-out to the CLI. Restored by

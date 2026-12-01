@@ -1,25 +1,25 @@
 ## Context
 
-S1 lifecycle is done; S2/S3/S4 shipped and pushed. The `native_lists` tests exercise purely native behavior (typed listings over a seeded corpus, git status surface) but still pay live-`nb` setup via `NbTestEnv::new()`. Quasar's audit (`nb-api:issues/13`, tracked as `nb-api:issues/25` for this family) splits by what each test proves: native-behavior tests go hermetic with postcondition asserts. The EOL batch proved the replay shape (file-local settled helper, `hermetic()` setup, per-batch Windows evidence) and archived cleanly. Master holds all 12 `native_lists` tests nb-backed.
+S1 lifecycle is done; S2/S3/S4 shipped and pushed. The `native_lists` tests exercise purely native behavior (typed listings over a seeded corpus, git status surface) but still pay live-`nb` setup via `NbTestEnv::new_nb_wrapper()`. Quasar's audit (`nb-api:issues/13`, tracked as `nb-api:issues/25` for this family) splits by what each test proves: native-behavior tests go hermetic with postcondition asserts. The EOL batch proved the replay shape (file-local settled helper, `new_hermetic()` setup, per-batch Windows evidence) and archived cleanly. Master holds all 12 `native_lists` tests nb-backed.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- All 12 `native_lists` tests run on `NbTestEnv::hermetic()` with zero `nb` spawns in setup or assertions.
+- All 12 `native_lists` tests run on `NbTestEnv::new_hermetic()` with zero `nb` spawns in setup or assertions.
 - Each test keeps its exact listing assertions and adds a settled-repo postcondition after seeding (HEAD resolvable, tree clean).
 - Default Linux suite, clippy (both configs), and fmt stay green; Windows evidence is named-test execution for the file.
 
 **Non-Goals:**
 
-- No production code changes; no fixture API changes (reuse `hermetic()` as-is).
+- No production code changes; no fixture API changes (reuse `new_hermetic()` as-is).
 - No oracle, coexistence, or mixed-family conversions — those stay gated; later batches are separate.
 - No `#[cfg(unix)]` removals: `native_listings_skip_special_files` stays Unix-gated, the non-UTF8 block stays inline-gated.
 
 ## Decisions
 
 **D1 — Replay the EOL shape verbatim.**
-`NbTestEnv::hermetic()` plus a file-local settled helper (HEAD peels to a commit, `status --porcelain` clean, plain `git` with scrubbed env, no client, no `nb`, no loops). The EOL Windows qualification is the pattern's evidence.
+`NbTestEnv::new_hermetic()` plus a file-local settled helper (HEAD peels to a commit, `status --porcelain` clean, plain `git` with scrubbed env, no client, no `nb`, no loops). The EOL Windows qualification is the pattern's evidence.
 *Alternative (shared helper in `common/mod.rs` now): rejected — keep the batch self-contained; promote on second consumer.*
 
 **D2 — Convert all 12 including the Unix-gated test.**

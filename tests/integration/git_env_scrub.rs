@@ -38,7 +38,7 @@ use nb_api::{Config, NbClient};
 #[cfg(unix)]
 #[tokio::test]
 async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, true, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -71,7 +71,7 @@ async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
 /// variable to stdout in `NAME=VALUE` form.
 #[test]
 fn configure_std_scrubs_all_git_routing_vars() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_leaked_git_env(|| {
         let mut cmd = StdCommand::new("env");
         env.configure_std(&mut cmd);

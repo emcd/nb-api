@@ -26,7 +26,7 @@ fn config_for(env: &NbTestEnv) -> Config {
 #[cfg(unix)]
 #[tokio::test]
 async fn list_tasks_notebook_scope_covers_nested_folders() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         client
@@ -69,7 +69,7 @@ async fn list_tasks_notebook_scope_covers_nested_folders() {
 /// Empty scope returns the empty signal, not an error.
 #[tokio::test]
 async fn list_tasks_empty_scope_returns_empty() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let out = client
@@ -85,7 +85,7 @@ async fn list_tasks_empty_scope_returns_empty() {
 /// and file bytes agree, no orphan tag line in the body.
 #[tokio::test]
 async fn edit_tags_shrink_keeps_grouped_section() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
@@ -135,7 +135,7 @@ async fn edit_tags_shrink_keeps_grouped_section() {
 /// `list --tags`), so show and bytes must agree.
 #[tokio::test]
 async fn edit_note_tags_shrink_to_single_keeps_tag() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
@@ -174,7 +174,7 @@ async fn edit_note_tags_shrink_to_single_keeps_tag() {
 /// Removing the last tag drops the section entirely.
 #[tokio::test]
 async fn edit_tags_remove_all_drops_section() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client

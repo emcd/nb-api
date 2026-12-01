@@ -21,7 +21,7 @@ use crate::common::with_isolated_env;
 #[cfg(feature = "testing-tokio")]
 #[tokio::test]
 async fn nb_command_async_spawns_nb_with_fixture_env() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let mut cmd = env.nb_command_async();
         cmd.arg("--version");

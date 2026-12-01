@@ -118,7 +118,7 @@ async fn native_show_resolves_pinned_cases() {
         }
     }
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -310,7 +310,7 @@ async fn native_show_resolves_pinned_cases() {
 async fn oracle_show_matches_live_nb() {
     use crate::native_reads_support::NbOracle;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let oracle = NbOracle::new(&env);
@@ -524,7 +524,7 @@ async fn native_show_spawns_no_nb() {
 
     use crate::common::{EnvSnapshot, lock_env};
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     // Seed before poisoning `PATH` (transactions never spawn `nb`).
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
@@ -638,7 +638,7 @@ async fn native_show_spawns_no_nb() {
 /// `.index` lines are dead slots.
 #[tokio::test]
 async fn native_path_exactness_and_confinement() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -738,7 +738,7 @@ async fn native_path_exactness_and_confinement() {
 async fn oracle_pairs_for_path_exactness() {
     use crate::native_reads_support::NbOracle;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let oracle = NbOracle::new(&env);
@@ -772,7 +772,7 @@ async fn oracle_pairs_for_path_exactness() {
 async fn native_divergence_pairs_are_explicit() {
     use std::os::unix::fs::symlink;
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -877,7 +877,7 @@ async fn oracle_pairs_for_documented_divergences() {
 
     use crate::native_reads_support::NbOracle;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let oracle = NbOracle::new(&env);

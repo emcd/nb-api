@@ -53,7 +53,7 @@ fn git_capture(dir: &std::path::Path, args: &[&str]) -> String {
 
 #[tokio::test]
 async fn lf_body_reports_document_eol() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "eol.md", "a\nb\n").await;
@@ -78,7 +78,7 @@ async fn lf_body_reports_document_eol() {
 
 #[tokio::test]
 async fn cr_only_body_is_single_line_with_preserved_cr() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "cr.md", "a\rb\rc").await;
@@ -112,7 +112,7 @@ async fn cr_only_body_is_single_line_with_preserved_cr() {
 
 #[tokio::test]
 async fn stray_cr_before_first_supported_eol_preserved() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "stray.md", "a\rb\nc\n").await;
@@ -137,7 +137,7 @@ async fn stray_cr_before_first_supported_eol_preserved() {
 
 #[tokio::test]
 async fn mixed_body_uses_first_supported_eol() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "mixed.md", "a\nb\r\nc\n").await;
@@ -163,7 +163,7 @@ async fn mixed_body_uses_first_supported_eol() {
 
 #[tokio::test]
 async fn final_line_without_eol_uses_null_marker() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "noeol.md", "a\nb").await;
@@ -189,7 +189,7 @@ async fn final_line_without_eol_uses_null_marker() {
 
 #[tokio::test]
 async fn insert_after_on_cr_only_adopts_lf() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "adopt.md", "a\rb\rc").await;
@@ -237,7 +237,7 @@ async fn insert_after_on_cr_only_adopts_lf() {
 
 #[tokio::test]
 async fn insert_at_dollar_without_final_eol_normalizes() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "dollar.md", "a\nb").await;
@@ -294,7 +294,7 @@ async fn insert_at_dollar_without_final_eol_normalizes() {
 
 #[tokio::test]
 async fn replace_final_line_without_eol_normalizes() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "repl.md", "a\nb").await;
@@ -329,7 +329,7 @@ async fn replace_final_line_without_eol_normalizes() {
 
 #[tokio::test]
 async fn insert_appends_document_crlf() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "crlf.md", "a\r\nb\r\n").await;
@@ -366,7 +366,7 @@ async fn insert_appends_document_crlf() {
 
 #[tokio::test]
 async fn insert_at_caret_into_empty_body() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         add_body(&client, "empty.md", "").await;

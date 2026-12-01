@@ -27,7 +27,7 @@ fn config_for(env: &NbTestEnv) -> Config {
 
 #[tokio::test]
 async fn replace_note_body_destroys_existing_body() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");

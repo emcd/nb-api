@@ -151,7 +151,8 @@ fn escaped(bytes: &[u8]) -> String {
 #[test]
 #[ignore]
 fn probe_empirical() {
-    let env = NbTestEnv::new().expect("initialize established NbTestEnv");
+    let env =
+        NbTestEnv::new_nb_wrapper().expect("initialize established NbTestEnv");
     let version = run_nb(&env, ["--version"]);
     print_output("NB_VERSION", &version);
 

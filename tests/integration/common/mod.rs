@@ -279,7 +279,7 @@ fn env_snapshot_restores_path_and_shim_output_on_panic() {
     );
 }
 
-/// `NbTestEnv::new` must succeed while process `PATH` lacks `bash`/`nb`.
+/// `NbTestEnv::new_nb_wrapper` must succeed while process `PATH` lacks `bash`/`nb`.
 ///
 /// Regression for `nb-api:issues/api/7`: fixture init used to resolve
 /// `nb` via the parent process PATH and inherit it into the child, so
@@ -294,7 +294,7 @@ fn nb_test_env_new_survives_poisoned_process_path() {
     unsafe {
         std::env::set_var("PATH", "/poisoned/path/issues-api-7");
     }
-    let env = NbTestEnv::new()
+    let env = NbTestEnv::new_nb_wrapper()
         .expect("fixture must init despite poisoned process PATH");
     assert!(
         env.nb_dir().join(".current").is_file(),

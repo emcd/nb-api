@@ -47,7 +47,7 @@ fn print_out(l: &str, o: &Output) {
 #[test]
 #[ignore]
 fn probe_move_semantics() {
-    let env = NbTestEnv::new().unwrap();
+    let env = NbTestEnv::new_nb_wrapper().unwrap();
     let nb = env.notebook().to_string();
     println!("NB {}", nb);
     // create A,B in root

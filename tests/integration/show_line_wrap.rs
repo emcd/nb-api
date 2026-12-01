@@ -25,7 +25,7 @@ const LONG_LINE: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 #[tokio::test]
 async fn show_preserves_long_unbroken_line_verbatim() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),

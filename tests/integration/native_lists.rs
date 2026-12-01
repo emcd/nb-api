@@ -36,7 +36,7 @@ fn assert_notebook_settled(env: &NbTestEnv) {
 async fn native_list_notes_typed_covers_scope() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -168,7 +168,7 @@ async fn native_list_notes_typed_covers_scope() {
 async fn native_list_folders_typed_covers_scope() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -212,7 +212,7 @@ async fn native_list_folders_typed_covers_scope() {
 /// Notebook status reads git state without spawning `nb`.
 #[tokio::test]
 async fn native_show_notebook_status_reports_git_state() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -258,7 +258,7 @@ async fn native_show_notebook_status_reports_git_state() {
 async fn native_search_notes_typed_matches_text() {
     use nb_api::{EntityKind, SearchMode};
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -363,7 +363,7 @@ async fn native_search_notes_typed_matches_text() {
 async fn native_task_surfaces_enumerate_todos() {
     use nb_api::{EntityKind, TaskStatus, TodoState};
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -454,7 +454,7 @@ async fn native_task_surfaces_enumerate_todos() {
 /// filesystem-derived metadata.
 #[tokio::test]
 async fn native_read_side_audit_pins_edge_posture() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -552,7 +552,7 @@ async fn native_read_side_audit_pins_edge_posture() {
 async fn native_todo_state_prefers_explicit_checkbox() {
     use nb_api::{TodoState, TodoSummary};
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -635,7 +635,7 @@ async fn native_todo_state_prefers_explicit_checkbox() {
 #[cfg(unix)]
 #[tokio::test]
 async fn native_listings_skip_special_files() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -680,7 +680,7 @@ async fn native_listings_skip_special_files() {
 async fn native_document_kind_matches_parser_dispatch() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -702,7 +702,7 @@ async fn native_document_kind_matches_parser_dispatch() {
 /// Leading-slash scopes fail closed instead of retargeting.
 #[tokio::test]
 async fn native_leading_slash_scopes_are_not_found() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -729,7 +729,7 @@ async fn native_leading_slash_scopes_are_not_found() {
 async fn native_virtual_index_rejects_nested_basenames() {
     use nb_api::NoteTarget;
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -757,7 +757,7 @@ async fn native_virtual_index_rejects_nested_basenames() {
 /// being silently skipped.
 #[tokio::test]
 async fn native_list_todos_surfaces_malformed() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());

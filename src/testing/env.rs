@@ -141,7 +141,7 @@ impl NbTestEnvBuilder {
     /// CLI, and return it. Tests exercising only native behavior
     /// should prefer [`build_hermetic`](Self::build_hermetic), which
     /// never spawns `nb`.
-    pub fn build(self) -> Result<NbTestEnv, NbTestError> {
+    pub fn build_nb_wrapper(self) -> Result<NbTestEnv, NbTestError> {
         let scaffold = self.scaffold()?;
         let env = NbTestEnv {
             root: scaffold.root,
@@ -243,10 +243,12 @@ struct ScaffoldedEnv {
     notebook: String,
 }
 
-/// Hermetic fixture for integration tests that exercise the `nb` CLI.
+/// Isolated fixture for integration tests: a fixture-owned root
+/// tempdir holding `NB_DIR`, a separate execution cwd, a
+/// fixture-owned `$HOME`, and one notebook.
 ///
-/// Constructed via [`NbTestEnv::new`] for the common case or
-/// [`NbTestEnv::builder`] for configuration.
+/// Constructed via [`NbTestEnv::new_nb_wrapper`] for the `nb`-backed
+/// common case or [`NbTestEnv::builder`] for configuration.
 ///
 /// # Drop semantics
 ///
@@ -272,18 +274,20 @@ pub struct NbTestEnv {
 }
 
 impl NbTestEnv {
-    /// Build a fixture with hermetic defaults (isolated root,
-    /// default notebook name, separate `nb_dir` and `working_dir`,
-    /// scrubbed inherited `GIT_*`, deterministic git identity, signing
-    /// disabled).
-    pub fn new() -> Result<Self, NbTestError> {
-        Self::builder().build()
+    /// Build an `nb`-backed fixture with hermetic defaults (isolated
+    /// root, default notebook name, separate `nb_dir` and
+    /// `working_dir`, scrubbed inherited `GIT_*`, deterministic git
+    /// identity, signing disabled). Setup spawns the real `nb` CLI;
+    /// prefer [`new_hermetic`](Self::new_hermetic) for tests exercising
+    /// native behavior.
+    pub fn new_nb_wrapper() -> Result<Self, NbTestError> {
+        Self::builder().build_nb_wrapper()
     }
 
     /// Build a hermetic fixture without spawning `nb` (see
     /// [`NbTestEnvBuilder::build_hermetic`]). Prefer this for tests
     /// exercising native behavior; only `git` runs during setup.
-    pub fn hermetic() -> Result<Self, NbTestError> {
+    pub fn new_hermetic() -> Result<Self, NbTestError> {
         Self::builder().build_hermetic()
     }
 

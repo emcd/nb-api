@@ -15,7 +15,7 @@
 //! # fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! use nb_api::testing::NbTestEnv;
 //!
-//! let env = NbTestEnv::new()?;
+//! let env = NbTestEnv::new_nb_wrapper()?;
 //! let mut command = env.nb_command();
 //! command.arg("notebooks");
 //! let output = command.output()?;
@@ -43,16 +43,16 @@
 //!
 //! # `nb` binary resolution
 //!
-//! The `nb`-backed builder ([`NbTestEnvBuilder::build`]) spawns the
-//! `nb` CLI during initialization via an **absolute path**
+//! The `nb`-backed builder ([`NbTestEnvBuilder::build_nb_wrapper`])
+//! spawns the `nb` CLI during initialization via an **absolute path**
 //! discovered once per process (see [`nb_binary`]). Child
 //! processes receive a **safe `PATH`** that always includes system
 //! directories so `#!/usr/bin/env bash` on the `nb` script can
 //! resolve `bash` even when a concurrent test has poisoned the
 //! parent process `PATH` (see `nb-api:issues/api/7`).
 //!
-//! [`NbTestEnvBuilder::build_hermetic`] (and [`NbTestEnv::hermetic`])
-//! never spawns `nb`: the notebook is initialized natively with
+//! [`NbTestEnvBuilder::build_hermetic`] (and
+//! [`NbTestEnv::new_hermetic`]) never spawns `nb`: the notebook is initialized natively with
 //! only `git` subprocesses, so hermetic default-suite tests prove
 //! zero `nb` dependence including setup.
 //!

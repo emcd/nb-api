@@ -49,7 +49,7 @@ fn write_source(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 
 #[tokio::test]
 async fn import_stores_text_byte_identical() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let body = "body line 1\nbody line 2\n";
     let src = write_source(env.working_dir(), "greeting.md", body.as_bytes());
     with_isolated_env(&env, false, || async {
@@ -73,7 +73,7 @@ async fn import_stores_text_byte_identical() {
 
 #[tokio::test]
 async fn import_filename_override_wins_and_mangles() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src =
         write_source(env.working_dir(), "My Report.TXT", b"override body\n");
     with_isolated_env(&env, false, || async {
@@ -95,7 +95,7 @@ async fn import_filename_override_wins_and_mangles() {
 
 #[tokio::test]
 async fn import_default_name_mangles_stem_and_keeps_extension() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "My Note.TXT", b"named body\n");
     with_isolated_env(&env, false, || async {
         let client =
@@ -112,7 +112,7 @@ async fn import_default_name_mangles_stem_and_keeps_extension() {
 
 #[tokio::test]
 async fn import_missing_file_is_io_and_creates_nothing() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env, Some("nope"), false))
             .expect("client");
@@ -135,7 +135,7 @@ async fn import_missing_file_is_io_and_creates_nothing() {
 
 #[tokio::test]
 async fn import_punctuation_only_filename_refused_before_creation() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "ok.md", b"punct body\n");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env, Some("nope"), true))
@@ -165,7 +165,7 @@ async fn import_punctuation_only_filename_refused_before_creation() {
 
 #[tokio::test]
 async fn import_windows_reserved_name_refused_before_creation() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "ok.md", b"reserved body\n");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env, Some("nope"), true))
@@ -194,7 +194,7 @@ async fn import_windows_reserved_name_refused_before_creation() {
 
 #[tokio::test]
 async fn import_windows_superscript_reserved_name_refused() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "ok.md", b"ok body\n");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env, Some("nope"), true))
@@ -227,7 +227,7 @@ async fn import_windows_superscript_reserved_name_refused() {
 
 #[tokio::test]
 async fn import_windows_invalid_chars_refused_before_creation() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     // Preserved extensions keep their exact bytes, so the
     // invalid name arrives via override: creating `note.TX<T`
     // on disk would fail on Windows before import runs. `TX<T`
@@ -286,7 +286,7 @@ async fn import_windows_invalid_chars_refused_before_creation() {
 #[cfg(unix)]
 #[tokio::test]
 async fn import_fifo_refused_without_hanging() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let fifo = env.working_dir().join("pipe.md");
     let mk = std::process::Command::new("mkfifo")
         .arg(&fifo)
@@ -335,7 +335,7 @@ async fn import_fifo_refused_without_hanging() {
 
 #[tokio::test]
 async fn import_directory_refused_without_effects() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let dir = env.working_dir().join("adir");
     std::fs::create_dir_all(&dir).expect("mkdir source dir");
     with_isolated_env(&env, false, || async {
@@ -360,7 +360,7 @@ async fn import_directory_refused_without_effects() {
 #[tokio::test]
 async fn import_symlink_refused_without_following() {
     use std::os::unix::fs::symlink;
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let real = write_source(env.working_dir(), "real.md", b"symlink target\n");
     let link = env.working_dir().join("link.md");
     symlink(&real, &link).expect("symlink source");
@@ -384,7 +384,7 @@ async fn import_symlink_refused_without_following() {
 
 #[tokio::test]
 async fn import_binary_refused_without_effects() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(
         env.working_dir(),
         "blob.bin",
@@ -410,7 +410,7 @@ async fn import_binary_refused_without_effects() {
 
 #[tokio::test]
 async fn import_url_shape_refused_without_network() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env, Some("nope"), false))
             .expect("client");
@@ -437,7 +437,7 @@ async fn import_url_shape_refused_without_network() {
 
 #[tokio::test]
 async fn import_taken_destination_collides_and_preserves() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "dup.md", b"first body\n");
     with_isolated_env(&env, false, || async {
         let client =
@@ -464,7 +464,7 @@ async fn import_taken_destination_collides_and_preserves() {
 
 #[tokio::test]
 async fn import_destination_cannot_escape() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "ok.md", b"escape body\n");
     with_isolated_env(&env, false, || async {
         let before = head_of(&env, env.notebook());
@@ -492,7 +492,7 @@ async fn import_destination_cannot_escape() {
 
 #[tokio::test]
 async fn import_post_create_collision_persists_notebook() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     let src = write_source(env.working_dir(), "fresh.md", b"fresh body\n");
     with_isolated_env(&env, false, || async {
         // Racing writer takes the import destination during the

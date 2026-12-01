@@ -32,7 +32,7 @@ fn git_capture(dir: &std::path::Path, args: &[&str]) -> String {
 #[cfg(unix)]
 #[tokio::test]
 async fn commit_rejects_post_plan_symlink_replacement() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -66,7 +66,7 @@ async fn commit_rejects_post_plan_symlink_replacement() {
 /// resolved when it was built.
 #[tokio::test]
 async fn commit_lands_in_pinned_store_despite_rc_edit() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         // SAFETY: serialized by with_isolated_env; restored on exit.
         unsafe { std::env::remove_var("NB_DIR") };
@@ -104,7 +104,7 @@ async fn commit_lands_in_pinned_store_despite_rc_edit() {
 /// `NB_DIR` variable itself rather than rc content.
 #[tokio::test]
 async fn commit_lands_in_pinned_store_despite_nb_dir_flip() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let store_a = env.nb_dir().join("store-a");
         let store_b = env.nb_dir().join("store-b");
@@ -136,7 +136,7 @@ async fn commit_lands_in_pinned_store_despite_nb_dir_flip() {
 /// repository, and the committed ancestor is left untouched.
 #[tokio::test]
 async fn commit_refuses_malformed_child_under_committed_ancestor() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         // Committed ancestor: walk-up *would* find a repo here, so
         // a refusal proves the bound check, not a lucky miss.
@@ -193,7 +193,7 @@ async fn commit_refuses_malformed_child_under_committed_ancestor() {
 #[tokio::test]
 #[cfg(unix)]
 async fn commit_rejects_canonical_drift_from_symlinked_parent() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let store = env.nb_dir().join("drift-store");
         std::fs::create_dir_all(&store).expect("store dir");
@@ -228,7 +228,7 @@ async fn commit_rejects_canonical_drift_from_symlinked_parent() {
 /// stripped selector missed (or hit the wrong notebook).
 #[tokio::test]
 async fn qualified_oneshot_delete_targets_embedded_notebook() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let config = config_for(&env);
         let client = NbClient::new(&config).expect("client");

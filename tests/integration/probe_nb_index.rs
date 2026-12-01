@@ -100,7 +100,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 #[test]
 #[ignore]
 fn probe_advisor_index_and_mangling() {
-    let env = NbTestEnv::new().expect("fixture init");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture init");
     let nb = env.notebook().to_string();
     println!("NOTEBOOK {}", nb);
 

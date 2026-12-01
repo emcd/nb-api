@@ -33,7 +33,7 @@ fn index_lines(root: &std::path::Path, folder: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn mangled_title_filename_and_numeric_outcome() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
@@ -68,7 +68,7 @@ async fn mangled_title_filename_and_numeric_outcome() {
 
 #[tokio::test]
 async fn non_ascii_title_preserved_verbatim() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
@@ -82,7 +82,7 @@ async fn non_ascii_title_preserved_verbatim() {
 
 #[tokio::test]
 async fn collision_gains_numeric_suffix() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         for _ in 0..2 {
@@ -104,7 +104,7 @@ async fn collision_gains_numeric_suffix() {
 
 #[tokio::test]
 async fn titleless_create_uses_local_timestamp() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
@@ -130,7 +130,7 @@ async fn titleless_create_uses_local_timestamp() {
 #[cfg(unix)]
 #[tokio::test]
 async fn delete_blanks_index_line_and_ids_stay_stable() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         for name in ["note_a", "note_b", "note_c"] {
@@ -169,7 +169,7 @@ async fn delete_blanks_index_line_and_ids_stay_stable() {
 
 #[tokio::test]
 async fn move_within_folder_updates_in_place() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -192,7 +192,7 @@ async fn move_within_folder_updates_in_place() {
 
 #[tokio::test]
 async fn move_across_folders_blanks_source_and_appends_dest() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -220,7 +220,7 @@ async fn move_across_folders_blanks_source_and_appends_dest() {
 
 #[tokio::test]
 async fn delete_folder_empty_without_recursive() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -245,7 +245,7 @@ async fn delete_folder_empty_without_recursive() {
 /// Non-empty folder without recursive refuses, listing contents.
 #[tokio::test]
 async fn delete_folder_non_empty_without_recursive_refuses() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -270,7 +270,7 @@ async fn delete_folder_non_empty_without_recursive_refuses() {
 /// Recursive delete removes the subtree and blanks the parent line.
 #[tokio::test]
 async fn delete_folder_recursive_removes_subtree() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -296,7 +296,7 @@ async fn delete_folder_recursive_removes_subtree() {
 /// Folder/file kind mismatches point at the right op.
 #[tokio::test]
 async fn delete_kind_mismatch_directs_to_other_op() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -366,7 +366,7 @@ async fn delete_kind_mismatch_directs_to_other_op() {
 
 #[tokio::test]
 async fn concurrent_commits_get_distinct_ids() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let c2 = client.clone();
@@ -403,7 +403,7 @@ async fn concurrent_commits_get_distinct_ids() {
 /// (nbspec FYI 1472bebb / nb-api:issues/9).
 #[tokio::test]
 async fn add_folder_records_folder_line_in_parent_index() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -428,7 +428,7 @@ async fn add_folder_records_folder_line_in_parent_index() {
 /// `nb show <id>` numbering.
 #[tokio::test]
 async fn numeric_ids_count_folder_lines() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -457,7 +457,7 @@ async fn numeric_ids_count_folder_lines() {
 #[cfg(unix)]
 #[tokio::test]
 async fn list_empty_subfolder_with_parent_index_succeeds() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -489,7 +489,7 @@ async fn list_empty_subfolder_with_parent_index_succeeds() {
 async fn wrong_kind_covers_state_ops() {
     use nb_api::NbError;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -564,7 +564,7 @@ async fn wrong_kind_covers_state_ops() {
 async fn wrong_kind_covers_text_edits() {
     use nb_api::{NbError, NoteTarget, Occurrence};
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -631,7 +631,7 @@ async fn wrong_kind_covers_text_edits() {
 /// resolving to nothing.
 #[tokio::test]
 async fn virtual_tree_resolves_selector_table_natively() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -672,7 +672,7 @@ async fn virtual_tree_resolves_selector_table_natively() {
 #[cfg(unix)]
 #[tokio::test]
 async fn path_resolution_never_collapses_backslash() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -760,7 +760,7 @@ async fn path_resolution_never_collapses_backslash() {
 /// Todo expected, Note observed — never a leaked parse failure.
 #[tokio::test]
 async fn wrong_kind_covers_unsupported_textual_note() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -814,7 +814,7 @@ async fn wrong_kind_covers_unsupported_textual_note() {
 #[cfg(unix)]
 #[tokio::test]
 async fn directory_snapshot_preserves_literal_backslash() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
@@ -871,7 +871,7 @@ async fn directory_snapshot_preserves_literal_backslash() {
 #[cfg(unix)]
 #[tokio::test]
 async fn rollback_preserves_literal_backslash_directory() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());

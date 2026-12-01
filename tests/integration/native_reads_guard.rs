@@ -17,7 +17,7 @@ use crate::native_reads_support::{
 /// extended profile only).
 #[tokio::test]
 async fn native_shadowed_numeric_ids_fall_back_to_exact_path() {
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -81,7 +81,7 @@ async fn native_shadowed_numeric_ids_fall_back_to_exact_path() {
 #[ignore]
 #[tokio::test]
 async fn oracle_pairs_for_shadowed_numeric_ids() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let oracle = NbOracle::new(&env);
@@ -134,7 +134,7 @@ async fn oracle_pairs_for_shadowed_numeric_ids() {
 /// and no directory materializes.
 #[tokio::test]
 async fn native_reads_never_create_notebooks() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         for create_notebook in [false, true] {
             let config = Config {
@@ -186,7 +186,7 @@ async fn native_reads_never_create_notebooks() {
 async fn native_io_failures_are_not_not_found() {
     use std::os::unix::fs::PermissionsExt;
 
-    let env = NbTestEnv::hermetic().expect("native fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -269,7 +269,7 @@ async fn native_io_failures_are_not_not_found() {
 async fn oracle_pairs_for_unreadable_files() {
     use std::os::unix::fs::PermissionsExt;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let oracle = NbOracle::new(&env);
@@ -327,7 +327,7 @@ async fn oracle_pairs_for_unreadable_files() {
 #[allow(clippy::await_holding_lock)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_reads_stay_consistent_under_contention() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     // Seed via transactions only (no untracked files): the
     // concurrent commits below require a committable tree.
     with_isolated_env(&env, false, || async {
@@ -442,7 +442,7 @@ async fn native_reads_stay_consistent_under_contention() {
 /// renumbered. Covers path and numeric-selector targets.
 #[tokio::test]
 async fn native_non_utf8_keeps_requested_selector() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -481,7 +481,7 @@ async fn native_non_utf8_keeps_requested_selector() {
 /// fails closed.
 #[tokio::test]
 async fn native_backslash_traversal_is_platform_scoped() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -526,7 +526,7 @@ async fn native_backslash_traversal_is_platform_scoped() {
 /// failure and never a fabricated note.
 #[tokio::test]
 async fn native_reads_resolve_default_without_nb_dir() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         std::fs::create_dir_all(env.home_dir().join(".nb"))
@@ -560,7 +560,7 @@ async fn native_reads_resolve_default_without_nb_dir() {
 async fn native_classify_reports_entity_kinds() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -693,7 +693,7 @@ async fn native_write_oneshots_spawn_no_nb() {
 
     use crate::common::{EnvSnapshot, lock_env};
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let mut tx = native.transaction(None).await.expect("tx");
@@ -772,7 +772,7 @@ async fn native_write_oneshots_spawn_no_nb() {
 /// slots fall through to titles, and duplicates stay ambiguous.
 #[tokio::test]
 async fn native_oneshot_resolution_matches_native_table() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -843,7 +843,7 @@ async fn native_oneshot_resolution_matches_native_table() {
 /// reads: no silent first-match resolution.
 #[tokio::test]
 async fn native_oneshot_duplicates_are_not_found() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());

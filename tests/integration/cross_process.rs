@@ -43,7 +43,7 @@ fn index_lines(root: &std::path::Path, folder: &str) -> Vec<String> {
 #[cfg(unix)]
 #[tokio::test]
 async fn external_note_and_index_line_survive_our_commit() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         unsafe {
@@ -79,7 +79,7 @@ async fn external_note_and_index_line_survive_our_commit() {
 
 #[tokio::test]
 async fn delete_rewrite_preserves_preexisting_external_index_line() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
@@ -118,7 +118,7 @@ async fn delete_rewrite_preserves_preexisting_external_index_line() {
 
 #[tokio::test]
 async fn splice_window_append_is_preserved() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
@@ -236,7 +236,7 @@ fn supports_collapse(dir: &std::path::Path) -> bool {
 #[cfg(unix)]
 #[tokio::test]
 async fn growing_in_folder_rename_is_refused() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -281,7 +281,7 @@ async fn growing_in_folder_rename_is_refused() {
 
 #[tokio::test]
 async fn same_path_external_create_refuses_collision() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
@@ -329,7 +329,7 @@ async fn same_path_external_create_refuses_collision() {
 
 #[tokio::test]
 async fn stale_foreign_lock_is_reaped_but_live_lock_is_not() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");

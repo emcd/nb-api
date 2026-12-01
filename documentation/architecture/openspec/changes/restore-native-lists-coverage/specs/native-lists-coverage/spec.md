@@ -2,7 +2,7 @@
 
 ### Requirement: Listing scenarios run on the hermetic fixture
 
-Each `native_lists` scenario SHALL construct its notebook via `NbTestEnv::hermetic()` (synchronous git setup, no `nb` spawn) and SHALL exercise the public client against that notebook.
+Each `native_lists` scenario SHALL construct its notebook via `NbTestEnv::new_hermetic()` (synchronous git setup, no `nb` spawn) and SHALL exercise the public client against that notebook.
 
 #### Scenario: Hermetic setup for every lists test
 

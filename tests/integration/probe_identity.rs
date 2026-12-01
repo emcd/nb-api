@@ -92,7 +92,7 @@ fn dump_index_and_files(env: &NbTestEnv) {
 #[test]
 #[ignore]
 fn probe_identity_model() {
-    let env = NbTestEnv::new().expect("fixture initialization");
+    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     println!("NOTEBOOK\t{}", env.notebook());
 
     println!("--- add note with title ---");
