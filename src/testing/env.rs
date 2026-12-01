@@ -143,14 +143,8 @@ impl NbTestEnvBuilder {
     /// never spawns `nb`.
     pub fn build_nb_wrapper(self) -> Result<NbTestEnv, NbTestError> {
         let scaffold = self.scaffold()?;
-        let env = NbTestEnv {
-            root: scaffold.root,
-            nb_dir: scaffold.nb_dir,
-            working_dir: scaffold.working_dir,
-            home_dir: scaffold.home_dir,
-            notebook: scaffold.notebook,
-        };
-        env.initialize_notebook()?;
+        let env = NbTestEnv::from(scaffold);
+        env.initialize_notebook_wrapped()?;
         Ok(env)
     }
 
@@ -161,14 +155,8 @@ impl NbTestEnvBuilder {
     /// Only `git` subprocesses run.
     pub fn build_hermetic(self) -> Result<NbTestEnv, NbTestError> {
         let scaffold = self.scaffold()?;
-        let env = NbTestEnv {
-            root: scaffold.root,
-            nb_dir: scaffold.nb_dir,
-            working_dir: scaffold.working_dir,
-            home_dir: scaffold.home_dir,
-            notebook: scaffold.notebook,
-        };
-        env.initialize_notebook_native()?;
+        let env = NbTestEnv::from(scaffold);
+        env.initialize_notebook_hermetic()?;
         Ok(env)
     }
 
@@ -234,13 +222,26 @@ impl NbTestEnvBuilder {
 }
 
 /// Fixture directories and notebook name, assembled without
-/// spawning anything. Consumed by `build` and `build_hermetic`.
+/// spawning anything. Converted into the ready product by the
+/// builder terminals.
 struct ScaffoldedEnv {
     root: tempfile::TempDir,
     nb_dir: PathBuf,
     working_dir: PathBuf,
     home_dir: PathBuf,
     notebook: String,
+}
+
+impl From<ScaffoldedEnv> for NbTestEnv {
+    fn from(scaffold: ScaffoldedEnv) -> Self {
+        Self {
+            root: scaffold.root,
+            nb_dir: scaffold.nb_dir,
+            working_dir: scaffold.working_dir,
+            home_dir: scaffold.home_dir,
+            notebook: scaffold.notebook,
+        }
+    }
 }
 
 /// Isolated fixture for integration tests: a fixture-owned root
@@ -385,14 +386,12 @@ impl NbTestEnv {
         cmd
     }
 
-    /// Native counterpart to `initialize_notebook`: writes the
-    /// deterministic gitconfig, initializes the notebook with the
-    /// production layout (`git init`, empty `.index`,
-    /// `[nb] Initialize` commit, local `core.autocrlf=false`), and
-    /// points `.current` at it. Spawns only `git`, never `nb`, so
-    /// default-suite tests built on this fixture prove zero `nb`
-    /// dependence including setup.
-    fn initialize_notebook_native(&self) -> Result<(), NbTestError> {
+    /// Write `$HOME/.gitconfig` so `nb`'s `_git_required` global
+    /// check and every fixture `git` spawn find a deterministic
+    /// `user.name`/`user.email` and never fall into nb's interactive
+    /// prompt (which hangs on a `read` when stdin is not a TTY).
+    /// Shared by both initializers at the same point.
+    fn write_fixture_gitconfig(&self) -> Result<(), NbTestError> {
         let gitconfig = self.home_dir.join(".gitconfig");
         let gitconfig_contents = format!(
             "[user]\n\tname = {GIT_AUTHOR_NAME}\n\temail = {GIT_AUTHOR_EMAIL}\n",
@@ -406,6 +405,34 @@ impl NbTestEnv {
                 source: e,
             }
         })?;
+        Ok(())
+    }
+
+    /// Point `nb` at our notebook via the on-disk `.current` marker
+    /// that nb reads on every call. Shared by both initializers at
+    /// the same point (after the notebook exists, before return).
+    fn mark_current_notebook(&self) -> Result<(), NbTestError> {
+        std::fs::write(self.nb_dir.join(".current"), &self.notebook).map_err(
+            |e| NbTestError::Io {
+                context: format!(
+                    "write .current to {}",
+                    self.nb_dir.join(".current").display()
+                ),
+                source: e,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Native counterpart to `initialize_notebook_wrapped`: writes the
+    /// deterministic gitconfig, initializes the notebook with the
+    /// production layout (`git init`, empty `.index`,
+    /// `[nb] Initialize` commit, local `core.autocrlf=false`), and
+    /// points `.current` at it. Spawns only `git`, never `nb`, so
+    /// default-suite tests built on this fixture prove zero `nb`
+    /// dependence including setup.
+    fn initialize_notebook_hermetic(&self) -> Result<(), NbTestError> {
+        self.write_fixture_gitconfig()?;
 
         let notebook_root = self.nb_dir.join(&self.notebook);
         std::fs::create_dir_all(&notebook_root).map_err(|e| {
@@ -438,15 +465,7 @@ impl NbTestEnv {
             &notebook_root,
             &["commit", "--no-gpg-sign", "-m", "[nb] Initialize"],
         )?;
-        std::fs::write(self.nb_dir.join(".current"), &self.notebook).map_err(
-            |e| NbTestError::Io {
-                context: format!(
-                    "write .current to {}",
-                    self.nb_dir.join(".current").display()
-                ),
-                source: e,
-            },
-        )?;
+        self.mark_current_notebook()?;
         Ok(())
     }
 
@@ -496,25 +515,8 @@ impl NbTestEnv {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
-    fn initialize_notebook(&self) -> Result<(), NbTestError> {
-        // Write `$HOME/.gitconfig` so `nb`'s `_git_required` global
-        // check finds a deterministic `user.name`/`user.email` and
-        // never falls into its interactive prompt. Without this, the
-        // first `nb` invocation hangs on a `read` for Name/Email
-        // when stdin is not a TTY.
-        let gitconfig = self.home_dir.join(".gitconfig");
-        let gitconfig_contents = format!(
-            "[user]\n\tname = {GIT_AUTHOR_NAME}\n\temail = {GIT_AUTHOR_EMAIL}\n",
-        );
-        std::fs::write(&gitconfig, gitconfig_contents).map_err(|e| {
-            NbTestError::Io {
-                context: format!(
-                    "write .gitconfig to {}",
-                    gitconfig.display()
-                ),
-                source: e,
-            }
-        })?;
+    fn initialize_notebook_wrapped(&self) -> Result<(), NbTestError> {
+        self.write_fixture_gitconfig()?;
 
         // Pre-create a hidden init stub. `nb`'s main loop short-
         // circuits its first-run `_init` (welcome screen and
@@ -536,27 +538,20 @@ impl NbTestEnv {
             source: e,
         })?;
 
-        // Build the init command's env inline rather than via
-        // `configure_std`. The init command needs `NB_NOTEBOOK_PATH`
-        // pointing at the stub; `configure_std` deliberately does
-        // not set `NB_NOTEBOOK_PATH` because subsequent operations
-        // must resolve the current notebook through `.current`.
-        // Absolute `nb` + safe child PATH: parent PATH may be
-        // poisoned by a concurrent harness test (`issues/api/7`).
-        let mut cmd = StdCommand::new(nb_binary());
-        scrub_git_env_std(&mut cmd);
-        cmd.env_remove("NBRC_PATH");
-        cmd.env("PATH", fixture_child_path());
-        cmd.env("NB_DIR", &self.nb_dir);
+        // Build the init command on the existing `nb` command
+        // helper (absolute `nb`, safe child PATH, scrubbed env,
+        // nulled stdin, fixture cwd), then set the init-only
+        // `NB_NOTEBOOK_PATH` pointing at the stub. `configure_std`
+        // deliberately does not set `NB_NOTEBOOK_PATH`: only this
+        // init command sets it, explicitly, to the stub. That is an
+        // omission, not a scrub — a value leaked from the parent
+        // process still inherits into the child (known; scrub
+        // proposed as follow-up), so later children are expected
+        // (not forced) to resolve through `.current`. Absolute `nb`
+        // + safe child PATH: parent PATH may be poisoned by a
+        // concurrent harness test (`issues/api/7`).
+        let mut cmd = self.nb_command();
         cmd.env("NB_NOTEBOOK_PATH", &init_stub);
-        cmd.env("HOME", &self.home_dir);
-        cmd.env("GIT_AUTHOR_NAME", GIT_AUTHOR_NAME);
-        cmd.env("GIT_AUTHOR_EMAIL", GIT_AUTHOR_EMAIL);
-        cmd.env("GIT_COMMITTER_NAME", GIT_AUTHOR_NAME);
-        cmd.env("GIT_COMMITTER_EMAIL", GIT_AUTHOR_EMAIL);
-        apply_git_config_env(&mut cmd);
-        cmd.stdin(Stdio::null()); // Prevent TTY hangs (mirrors NbClient::exec)
-        cmd.current_dir(&self.working_dir);
         cmd.arg("notebooks").arg("add").arg(&self.notebook);
         let output = cmd.output().map_err(|e| NbTestError::Io {
             context: format!("spawn `nb notebooks add {}`", self.notebook),
@@ -580,15 +575,7 @@ impl NbTestEnv {
         // reads on every call. The init stub is left in place
         // (hidden, never listed) so the test process can verify
         // `_init` bypass behavior without rebuilding it.
-        std::fs::write(self.nb_dir.join(".current"), &self.notebook).map_err(
-            |e| NbTestError::Io {
-                context: format!(
-                    "write .current to {}",
-                    self.nb_dir.join(".current").display()
-                ),
-                source: e,
-            },
-        )?;
+        self.mark_current_notebook()?;
 
         // Ensure a clean committed baseline. nb's `_git checkpoint` runs
         // the init commit in a background subshell (`( ... ) &`). When nb
