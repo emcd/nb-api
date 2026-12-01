@@ -14,5 +14,5 @@
 
 ## 4. Validation
 
-- [x] 4.1 Run `cargo test --locked --all-features` (default suite), `cargo clippy --all-targets` (default + testing), `cargo fmt --check`, and `openspec validate --all --strict`; record named `native_lists` execution on Linux. (Linux recorded: 12/12 plus hermetic proof; Windows pending exact-tip run.)
-- [ ] 4.2 Record named `native_lists` execution on Windows for the exact tip and attach the run reference to the change.
+- [x] 4.1 Run `cargo test --locked --all-features` (default suite), `cargo clippy --all-targets` (default + testing), `cargo fmt --check`, and `openspec validate --all --strict`; record named `native_lists` execution on Linux. (Linux recorded: 12/12 plus hermetic proof.)
+- [x] 4.2 Record named `native_lists` execution on Windows for the exact tip and attach the run reference to the change. (Exact-tip master run 46574780722 at 2f3fadc: native_lists 11/11 Windows-applicable — 12th is Unix-only — overall Windows 144 passed with only the 2 pre-existing checkpoint-race reds; Ubuntu green.)

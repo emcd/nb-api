@@ -109,3 +109,29 @@ fn git_rev_parse_does_not_inherit_leaked_git_dir() {
         );
     });
 }
+
+/// `configure_std` owns the child env for `nb` routing too: vars it
+/// must scrub stay scrubbed even when the caller seeds them
+/// explicitly. Only the init command sets `NB_NOTEBOOK_PATH`,
+/// explicitly to its stub; every other child resolves through
+/// `.current`. Asserts on the built command itself — no process
+/// globals, no spawned probe, no platform executable.
+#[test]
+fn configure_std_scrubs_nb_routing_vars() {
+    use std::ffi::OsStr;
+    let env = NbTestEnv::new_hermetic().expect("fixture");
+    let mut cmd = StdCommand::new("true");
+    for var in ["NB_NOTEBOOK_PATH", "NBRC_PATH"] {
+        cmd.env(var, "/nonexistent-nb-routing-poison");
+    }
+    env.configure_std(&mut cmd);
+    let envs: Vec<_> = cmd.get_envs().collect();
+    for var in ["NB_NOTEBOOK_PATH", "NBRC_PATH"] {
+        assert!(
+            !envs
+                .iter()
+                .any(|(k, v)| *k == OsStr::new(var) && v.is_some()),
+            "child env should not carry {var}"
+        );
+    }
+}

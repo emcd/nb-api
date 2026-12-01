@@ -331,9 +331,13 @@ impl NbTestEnv {
         scrub_git_env_std(cmd);
         // The harness owns the child environment: a leaked
         // `NBRC_PATH` from a concurrent test would redirect the
-        // child's store resolution. Tests that need an rc pass it
+        // child's store resolution, and a leaked `NB_NOTEBOOK_PATH`
+        // would redirect its notebook resolution (verified passing
+        // through by probe; only the init command sets it, and it
+        // does so explicitly). Tests that need either pass it
         // explicitly.
         cmd.env_remove("NBRC_PATH");
+        cmd.env_remove("NB_NOTEBOOK_PATH");
         cmd.env("PATH", fixture_child_path());
         cmd.env("NB_DIR", &self.nb_dir);
         cmd.env("HOME", &self.home_dir);
@@ -352,6 +356,7 @@ impl NbTestEnv {
         crate::git_env::scrub_git_env(cmd);
         // See `configure_std`: the harness owns the child env.
         cmd.env_remove("NBRC_PATH");
+        cmd.env_remove("NB_NOTEBOOK_PATH");
         cmd.env("PATH", fixture_child_path());
         cmd.env("NB_DIR", &self.nb_dir);
         cmd.env("HOME", &self.home_dir);
@@ -542,13 +547,10 @@ impl NbTestEnv {
         // helper (absolute `nb`, safe child PATH, scrubbed env,
         // nulled stdin, fixture cwd), then set the init-only
         // `NB_NOTEBOOK_PATH` pointing at the stub. `configure_std`
-        // deliberately does not set `NB_NOTEBOOK_PATH`: only this
-        // init command sets it, explicitly, to the stub. That is an
-        // omission, not a scrub — a value leaked from the parent
-        // process still inherits into the child (known; scrub
-        // proposed as follow-up), so later children are expected
-        // (not forced) to resolve through `.current`. Absolute `nb`
-        // + safe child PATH: parent PATH may be poisoned by a
+        // scrubs any inherited `NB_NOTEBOOK_PATH` (like `NBRC_PATH`,
+        // the harness owns the child env); only this init command
+        // sets it, explicitly, to the stub, so later children are
+        // forced to resolve through `.current`. Absolute `nb` + safe child PATH: parent PATH may be poisoned by a
         // concurrent harness test (`issues/api/7`).
         let mut cmd = self.nb_command();
         cmd.env("NB_NOTEBOOK_PATH", &init_stub);

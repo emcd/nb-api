@@ -61,10 +61,9 @@ NbTestEnv (dirs exist, no notebook yet)
  │             NB_NOTEBOOK_PATH=stub · scrubbed GIT_* ·
  │             deterministic author · stdin=null
  │        (built on `nb_command()`; only the init command
- │        explicitly sets NB_NOTEBOOK_PATH, to the stub — later
- │        commands are expected to resolve the current notebook
- │        through `.current`, but a leaked parent value can still
- │        inherit; see the scrub caveat below)
+ │        sets NB_NOTEBOOK_PATH, explicitly to the stub —
+ │        `configure_std` scrubs any inherited value, so later
+ │        children always resolve through `.current`)
  │  4. write <NB_DIR>/.current = <name>
  │  5. synchronous baseline commit with the fixture git env
  │     (nb checkpoints in a background subshell that Windows
@@ -119,12 +118,13 @@ and helper to abstract over implementations that never
 diverge. See `home:reviews/41` for the advisory behind this
 call.
 
-## Environment-scrub caveat (known, open)
+## Environment scrubbing (closed)
 
-`configure_std` (and hence `nb_command()`) scrubs `GIT_*` and
-`NBRC_PATH` but only *omits* `NB_NOTEBOOK_PATH` — a leaked
-parent value inherits into the child (verified with an
-isolated `env`-probe child, since removed). The init command
-is unaffected (it overwrites the var with the stub), but no
-other child is protected. Proposed follow-up: scrub
-`NB_NOTEBOOK_PATH` in `configure_std` alongside `NBRC_PATH`.
+`configure_std` (and hence `nb_command()`) scrubs `GIT_*`,
+`NBRC_PATH`, and `NB_NOTEBOOK_PATH`: a leaked parent value for
+any of them cannot reach the child. Only the init command sets
+`NB_NOTEBOOK_PATH`, explicitly to the stub; every other child
+resolves through `.current`. (Probed first with an isolated
+`env`-child under a leaked parent value, which passed through
+before the scrub and is now asserted absent by
+`configure_std_scrubs_nb_routing_vars`.)
