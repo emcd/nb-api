@@ -7,17 +7,41 @@ use nb_api::testing::NbTestEnv;
 use crate::common::with_isolated_env;
 use crate::native_reads_support::{config_for, seed};
 
+fn git_capture(dir: &std::path::Path, args: &[&str]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    nb_api::scrub_git_env_std(&mut cmd);
+    cmd.current_dir(dir).args(args);
+    let out = cmd.output().expect("git");
+    assert!(out.status.success(), "git {args:?} failed: {out:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn assert_notebook_settled(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    // The lists corpus seeds raw files straight to disk (untracked by
+    // design), so the tree is settled when no *tracked* entry is dirty:
+    // every status line must be an untracked `??` entry.
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(
+        status.lines().all(|l| l.starts_with("??")),
+        "tracked tree dirty: {status:?}"
+    );
+}
+
 /// Typed note listing: every in-scope file once, lexical order,
 /// shadow-aware selectors, tag/limit filters, no spawns.
 #[tokio::test]
 async fn native_list_notes_typed_covers_scope() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         let nb = env.notebook();
 
         let listed = native
@@ -144,11 +168,12 @@ async fn native_list_notes_typed_covers_scope() {
 async fn native_list_folders_typed_covers_scope() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         let nb = env.notebook();
 
         let listed = native
@@ -187,11 +212,12 @@ async fn native_list_folders_typed_covers_scope() {
 /// Notebook status reads git state without spawning `nb`.
 #[tokio::test]
 async fn native_show_notebook_status_reports_git_state() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
 
         // Seeded raw files are untracked: porcelain shows them.
         let status = native
@@ -232,11 +258,12 @@ async fn native_show_notebook_status_reports_git_state() {
 async fn native_search_notes_typed_matches_text() {
     use nb_api::{EntityKind, SearchMode};
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
 
         // Case-insensitive title/body matching across the tree.
         let hits = native
@@ -336,11 +363,12 @@ async fn native_search_notes_typed_matches_text() {
 async fn native_task_surfaces_enumerate_todos() {
     use nb_api::{EntityKind, TaskStatus, TodoState};
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         let nb = env.notebook();
 
         // Per-item entries with fragment selectors, file order.
@@ -426,11 +454,12 @@ async fn native_task_surfaces_enumerate_todos() {
 /// filesystem-derived metadata.
 #[tokio::test]
 async fn native_read_side_audit_pins_edge_posture() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
 
         // Unindexed folder: raw directory, no `.index` entries.
         std::fs::create_dir(root.join("rawdir")).expect("rawdir");
@@ -523,7 +552,7 @@ async fn native_read_side_audit_pins_edge_posture() {
 async fn native_todo_state_prefers_explicit_checkbox() {
     use nb_api::{TodoState, TodoSummary};
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -531,6 +560,7 @@ async fn native_todo_state_prefers_explicit_checkbox() {
         tx.add_note("open_empty.md", Some("Open Empty"), "body\n", &[])
             .unwrap();
         tx.commit().await.expect("seed");
+        assert_notebook_settled(&env);
         // Raw todo files: header-Done with no items, header-Open
         // with all items checked, no-checkbox variants.
         std::fs::write(root.join("done_empty.todo.md"), "# [x] Done\n")
@@ -605,11 +635,12 @@ async fn native_todo_state_prefers_explicit_checkbox() {
 #[cfg(unix)]
 #[tokio::test]
 async fn native_listings_skip_special_files() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         let mk = std::process::Command::new("mkfifo")
             .arg(root.join("pipe.xyz"))
             .status()
@@ -649,11 +680,12 @@ async fn native_listings_skip_special_files() {
 async fn native_document_kind_matches_parser_dispatch() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         std::fs::write(root.join("todo.md"), "# Todo\nbody\n").expect("todo");
         std::fs::write(root.join("x.todo.md"), "# X Todo\nbody\n")
             .expect("x todo");
@@ -670,11 +702,12 @@ async fn native_document_kind_matches_parser_dispatch() {
 /// Leading-slash scopes fail closed instead of retargeting.
 #[tokio::test]
 async fn native_leading_slash_scopes_are_not_found() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         for scope in ["/work", "/"] {
             let err = format!(
                 "{:?}",
@@ -696,11 +729,12 @@ async fn native_leading_slash_scopes_are_not_found() {
 async fn native_virtual_index_rejects_nested_basenames() {
     use nb_api::NoteTarget;
 
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         let index = root.join(".index");
         let mut text = std::fs::read_to_string(&index).expect("index");
         if !text.ends_with('\n') {
@@ -723,11 +757,12 @@ async fn native_virtual_index_rejects_nested_basenames() {
 /// being silently skipped.
 #[tokio::test]
 async fn native_list_todos_surfaces_malformed() {
-    let env = NbTestEnv::new().expect("fixture");
+    let env = NbTestEnv::hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled(&env);
         std::fs::write(root.join("bad.todo.md"), b"# Bad\xff\n- [ ] x\n")
             .expect("malformed todo");
         let err = format!(
