@@ -9,6 +9,36 @@ use crate::native_reads_support::{
     NbOracle, config_for, git_commit_all, quiesce, seed,
 };
 
+fn git_capture(dir: &std::path::Path, args: &[&str]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    nb_api::scrub_git_env_std(&mut cmd);
+    cmd.current_dir(dir).args(args);
+    let out = cmd.output().expect("git");
+    assert!(out.status.success(), "git {args:?} failed: {out:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn assert_notebook_settled(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "tracked tree dirty: {status:?}");
+}
+
+fn assert_notebook_settled_untracked_ok(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    // The `seed()` corpus writes raw files straight to disk
+    // (untracked by design): settled means no *tracked* dirt.
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(
+        status.lines().all(|l| l.starts_with("??")),
+        "tracked tree dirty: {status:?}"
+    );
+}
+
 /// Shadowed numeric ids fall back to the exact-path selector: when
 /// a literal file occupies the numeric form, emitting `nb:<id>`
 /// would point at the wrong entity. Root and folder cases. The
@@ -134,8 +164,9 @@ async fn oracle_pairs_for_shadowed_numeric_ids() {
 /// and no directory materializes.
 #[tokio::test]
 async fn native_reads_never_create_notebooks() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         for create_notebook in [false, true] {
             let config = Config {
                 notebook: Some(env.notebook().to_string()),
@@ -327,7 +358,7 @@ async fn oracle_pairs_for_unreadable_files() {
 #[allow(clippy::await_holding_lock)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_reads_stay_consistent_under_contention() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     // Seed via transactions only (no untracked files): the
     // concurrent commits below require a committable tree.
     with_isolated_env(&env, false, || async {
@@ -336,6 +367,7 @@ async fn native_reads_stay_consistent_under_contention() {
         tx.add_note("victim.md", Some("Victim"), "v0\n", &[])
             .unwrap();
         tx.commit().await.expect("seed");
+        assert_notebook_settled(&env);
     })
     .await;
 
@@ -442,13 +474,14 @@ async fn native_reads_stay_consistent_under_contention() {
 /// renumbered. Covers path and numeric-selector targets.
 #[tokio::test]
 async fn native_non_utf8_keeps_requested_selector() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         let mut tx = native.transaction(None).await.expect("tx");
         tx.add_note("bad.md", Some("Bad"), "ok\n", &[]).unwrap();
         tx.commit().await.expect("seed");
+        assert_notebook_settled(&env);
         std::fs::write(root.join("bad.md"), b"# Bad\n\xff\xfe\n")
             .expect("poison utf8");
         let nb = env.notebook();
@@ -481,7 +514,7 @@ async fn native_non_utf8_keeps_requested_selector() {
 /// fails closed.
 #[tokio::test]
 async fn native_backslash_traversal_is_platform_scoped() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -489,6 +522,7 @@ async fn native_backslash_traversal_is_platform_scoped() {
         tx.add_note("sub/nested.md", Some("Nested"), "body\n", &[])
             .unwrap();
         tx.commit().await.expect("seed");
+        assert_notebook_settled(&env);
         #[cfg(unix)]
         {
             std::fs::write(root.join("sub\\..\\..\\foreign"), "literal\n")
@@ -526,7 +560,11 @@ async fn native_backslash_traversal_is_platform_scoped() {
 /// failure and never a fabricated note.
 #[tokio::test]
 async fn native_reads_resolve_default_without_nb_dir() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
+    // No settled assert here: the subject notebook is missing by
+    // design (the guard under test), so asserting on it would test
+    // the fixture, not the guard. Hermetic setup itself is covered
+    // by every other test in this file.
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         std::fs::create_dir_all(env.home_dir().join(".nb"))
@@ -560,11 +598,12 @@ async fn native_reads_resolve_default_without_nb_dir() {
 async fn native_classify_reports_entity_kinds() {
     use nb_api::EntityKind;
 
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled_untracked_ok(&env);
         let nb = env.notebook();
 
         for (id, kind, path, selector, numeric) in [
@@ -693,7 +732,7 @@ async fn native_write_oneshots_spawn_no_nb() {
 
     use crate::common::{EnvSnapshot, lock_env};
 
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let mut tx = native.transaction(None).await.expect("tx");
@@ -702,6 +741,7 @@ async fn native_write_oneshots_spawn_no_nb() {
         tx.add_note("notes.txt", Some("Notes"), "notes body\n", &[])
             .unwrap();
         tx.commit().await.expect("seed");
+        assert_notebook_settled(&env);
     })
     .await;
 
@@ -772,7 +812,7 @@ async fn native_write_oneshots_spawn_no_nb() {
 /// slots fall through to titles, and duplicates stay ambiguous.
 #[tokio::test]
 async fn native_oneshot_resolution_matches_native_table() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
@@ -780,6 +820,7 @@ async fn native_oneshot_resolution_matches_native_table() {
         // Commit the raw seed files so later transactional commits
         // meet a clean tree instead of racing background `nb`.
         git_commit_all(&root, "seed");
+        assert_notebook_settled(&env);
 
         // Numeric ids resolve through the virtual index.
         let mut tx = native.transaction(None).await.expect("tx");
@@ -843,11 +884,12 @@ async fn native_oneshot_resolution_matches_native_table() {
 /// reads: no silent first-match resolution.
 #[tokio::test]
 async fn native_oneshot_duplicates_are_not_found() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let native = NbClient::new(&config_for(&env)).expect("native");
         let root = env.nb_dir().join(env.notebook());
         seed(&native, &root).await;
+        assert_notebook_settled_untracked_ok(&env);
         std::fs::write(root.join("dup1.md"), "# Dup\none\n").expect("dup1");
         std::fs::write(root.join("dup2.md"), "# Dup\ntwo\n").expect("dup2");
         // Commit raw fixtures so the transactional delete meets a
