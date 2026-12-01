@@ -35,6 +35,11 @@ surface; BLAKE3 fingerprints; `.index` numeric identity.
   2026-11-12.)
 - Release rule: CI must be green before tagging. (Bundle-wide,
   operator-endorsed 2026-11-10; closes `todos/api/11`.)
+- Consistency holds: future consistency holds must name artifact +
+  notebook + single next-edit owner, or they don't gate.
+  Cross-project consistency holds route through Coordinator.
+  (Bundle-wide convention, operator-adopted 2026-12-01, after the
+  nbrc-hold deadlock.)
 - Release branches are built from `hotfix-*`, never worked on directly:
   do release-targeted work (including `fixup!` chains) on a `hotfix-*`
   branch, then create `release-*` fresh from the base tag by cherry-pick
