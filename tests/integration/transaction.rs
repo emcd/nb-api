@@ -19,8 +19,9 @@ fn config_for(env: &NbTestEnv) -> Config {
 
 #[tokio::test]
 async fn multi_op_single_checkpoint() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client
             .show_notebook_path(None)
@@ -68,8 +69,9 @@ async fn multi_op_single_checkpoint() {
 
 #[tokio::test]
 async fn drop_discards_plan() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let pre = head(&root);
@@ -86,8 +88,9 @@ async fn drop_discards_plan() {
 
 #[tokio::test]
 async fn collision_applies_nothing() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let pre = head(&root);
@@ -108,8 +111,9 @@ async fn collision_applies_nothing() {
 
 #[tokio::test]
 async fn replace_body_and_lines() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
         tx.add_note("n.md", None, "line1\nline2\nline3\n", &[])
@@ -193,8 +197,9 @@ async fn replace_body_and_lines() {
 
 #[tokio::test]
 async fn dirty_baseline_refuses() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         // Seed a tracked file, then dirty it without invoking `nb` (which may
@@ -217,8 +222,9 @@ async fn dirty_baseline_refuses() {
 
 #[tokio::test]
 async fn ignored_file_create_is_collision() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         std::fs::write(root.join(".gitignore"), b"secret.md\n").unwrap();
@@ -248,8 +254,9 @@ async fn ignored_file_create_is_collision() {
 
 #[tokio::test]
 async fn ignored_pattern_new_create_is_force_staged() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         std::fs::write(root.join(".gitignore"), b"*.secret\n").unwrap();
@@ -279,8 +286,9 @@ async fn ignored_pattern_new_create_is_force_staged() {
 
 #[tokio::test]
 async fn ignored_existing_edit_and_delete_refused() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         std::fs::write(root.join(".gitignore"), b"ghost.md\n").unwrap();
@@ -323,8 +331,9 @@ async fn ignored_existing_edit_and_delete_refused() {
 
 #[tokio::test]
 async fn add_folder_persists_when_gitkeep_is_ignored() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         std::fs::write(root.join(".gitignore"), b".gitkeep\n").unwrap();
@@ -352,8 +361,9 @@ async fn add_folder_persists_when_gitkeep_is_ignored() {
 #[cfg(unix)]
 #[tokio::test]
 async fn tracked_symlink_refused_at_commit() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let external = env.nb_dir().parent().unwrap().join("external-target");
@@ -377,8 +387,9 @@ async fn tracked_symlink_refused_at_commit() {
 #[tokio::test]
 #[cfg(unix)]
 async fn ignored_symlink_ancestor_create_refused() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let external =
@@ -425,8 +436,9 @@ async fn ignored_symlink_ancestor_create_refused() {
 
 #[tokio::test]
 async fn add_folder_only_persists_across_checkout() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let mut tx = client.transaction(None).await.expect("tx");
@@ -449,8 +461,9 @@ async fn add_folder_only_persists_across_checkout() {
 
 #[tokio::test]
 async fn absolute_and_backslash_paths_refused() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
         assert!(tx.add_note("/outside.md", None, "x\n", &[]).is_err());
@@ -462,8 +475,9 @@ async fn absolute_and_backslash_paths_refused() {
 
 #[tokio::test]
 async fn qualified_selector_outcome_not_double_prefixed() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
         tx.add_note("q.md", None, "body\n", &[]).unwrap();
@@ -485,8 +499,9 @@ async fn qualified_selector_outcome_not_double_prefixed() {
 
 #[tokio::test]
 async fn failed_stage_removes_new_ignored_output() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         std::fs::write(root.join(".gitignore"), b"*.secret\n").unwrap();
@@ -522,8 +537,9 @@ async fn failed_stage_removes_new_ignored_output() {
 
 #[tokio::test]
 async fn restore_head_verify_failure_is_recovery_required() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let pre = head(&root).trim().to_string();
@@ -576,8 +592,9 @@ async fn restore_head_verify_failure_is_recovery_required() {
 
 #[tokio::test]
 async fn restore_dirty_verify_failure_is_recovery_required() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let pre = head(&root).trim().to_string();
@@ -623,8 +640,9 @@ async fn restore_dirty_verify_failure_is_recovery_required() {
 
 #[tokio::test]
 async fn failed_child_create_preserves_preexisting_ignored_parent() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         std::fs::write(root.join(".gitignore"), b"cage/\n").unwrap();
@@ -661,8 +679,9 @@ async fn failed_child_create_preserves_preexisting_ignored_parent() {
 #[tokio::test]
 async fn gate_timeout_is_threaded_from_config() {
     use std::time::Duration;
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let mut cfg = config_for(&env);
         cfg.gate_timeout = Duration::from_millis(50);
         let client = NbClient::new(&cfg).expect("client");
@@ -675,8 +694,9 @@ async fn gate_timeout_is_threaded_from_config() {
 
 #[tokio::test]
 async fn show_note_non_utf8_returns_typed_error_with_bytes_hatch() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         // Title contains invalid UTF-8.
@@ -710,6 +730,14 @@ fn head(root: &std::path::Path) -> String {
     git_capture(root, &["rev-parse", "HEAD"])
 }
 
+fn assert_notebook_settled(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "tracked tree dirty: {status:?}");
+}
+
 fn git_capture(root: &std::path::Path, args: &[&str]) -> String {
     let mut cmd = std::process::Command::new("git");
     nb_api::scrub_git_env_std(&mut cmd);
@@ -723,8 +751,9 @@ fn git_capture(root: &std::path::Path, args: &[&str]) -> String {
 /// our gate) is absorbed by the commit instead of refusing.
 #[tokio::test]
 async fn index_only_dirt_is_absorbed() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         // Resolve the root WITHOUT show_notebook_path: that method
         // shells `nb` (ensure_notebook), whose fire-and-forget
@@ -761,8 +790,9 @@ async fn index_only_dirt_is_absorbed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn index_only_status_annotates() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
         let mut tx = client.transaction(None).await.expect("tx");
@@ -788,8 +818,9 @@ async fn index_only_status_annotates() {
 /// index-only dirt, and means a concurrent writer holds the notebook.
 #[tokio::test]
 async fn live_index_lock_still_refuses() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         // Direct root: show_notebook_path shells `nb`, whose
         // background checkpoint could commit the planted lock file
@@ -819,8 +850,9 @@ async fn live_index_lock_still_refuses() {
 /// Revision assert passes when nothing changed since capture.
 #[tokio::test]
 async fn assert_revision_match_proceeds() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
         let mut tx = client.transaction(None).await.expect("tx");
@@ -841,8 +873,9 @@ async fn assert_revision_match_proceeds() {
 /// Revision assert refuses cleanly on HEAD advance: nothing committed.
 #[tokio::test]
 async fn assert_revision_mismatch_refuses_cleanly() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
         let mut tx = client.transaction(None).await.expect("tx");

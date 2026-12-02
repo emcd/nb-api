@@ -26,14 +26,23 @@ fn git_capture(dir: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn assert_notebook_settled(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "tracked tree dirty: {status:?}");
+}
+
 /// Pinned-store regression: a notebook replaced by a symlink
 /// between planning and commit refuses instead of writing through
 /// it (Unix-only: symlink fixtures need platform privileges).
 #[cfg(unix)]
 #[tokio::test]
 async fn commit_rejects_post_plan_symlink_replacement() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = env.nb_dir().join(env.notebook());
         let mut tx = client.transaction(None).await.expect("tx");
@@ -66,8 +75,9 @@ async fn commit_rejects_post_plan_symlink_replacement() {
 /// resolved when it was built.
 #[tokio::test]
 async fn commit_lands_in_pinned_store_despite_rc_edit() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         // SAFETY: serialized by with_isolated_env; restored on exit.
         unsafe { std::env::remove_var("NB_DIR") };
         let home = env.home_dir();
@@ -104,8 +114,9 @@ async fn commit_lands_in_pinned_store_despite_rc_edit() {
 /// `NB_DIR` variable itself rather than rc content.
 #[tokio::test]
 async fn commit_lands_in_pinned_store_despite_nb_dir_flip() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let store_a = env.nb_dir().join("store-a");
         let store_b = env.nb_dir().join("store-b");
         std::fs::create_dir_all(&store_a).expect("store a");
@@ -136,8 +147,9 @@ async fn commit_lands_in_pinned_store_despite_nb_dir_flip() {
 /// repository, and the committed ancestor is left untouched.
 #[tokio::test]
 async fn commit_refuses_malformed_child_under_committed_ancestor() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         // Committed ancestor: walk-up *would* find a repo here, so
         // a refusal proves the bound check, not a lucky miss.
         let ancestor = env.nb_dir().join("ancestor-store");
@@ -193,8 +205,9 @@ async fn commit_refuses_malformed_child_under_committed_ancestor() {
 #[tokio::test]
 #[cfg(unix)]
 async fn commit_rejects_canonical_drift_from_symlinked_parent() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let store = env.nb_dir().join("drift-store");
         std::fs::create_dir_all(&store).expect("store dir");
         // SAFETY: serialized by with_isolated_env; restored on exit.
@@ -228,8 +241,9 @@ async fn commit_rejects_canonical_drift_from_symlinked_parent() {
 /// stripped selector missed (or hit the wrong notebook).
 #[tokio::test]
 async fn qualified_oneshot_delete_targets_embedded_notebook() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let config = config_for(&env);
         let client = NbClient::new(&config).expect("client");
         client
