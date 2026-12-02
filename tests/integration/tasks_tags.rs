@@ -15,6 +15,23 @@ fn config_for(env: &NbTestEnv) -> Config {
     }
 }
 
+fn git_capture(dir: &std::path::Path, args: &[&str]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    nb_api::scrub_git_env_std(&mut cmd);
+    cmd.current_dir(dir).args(args);
+    let out = cmd.output().expect("git");
+    assert!(out.status.success(), "git {args:?} failed: {out:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn assert_notebook_settled(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "tracked tree dirty: {status:?}");
+}
+
 /// Notebook-scope recursive listing reaches nested-folder todos.
 ///
 /// Unix-only: `nb todos tasks` (like legacy `nb tasks` before it)
@@ -26,8 +43,9 @@ fn config_for(env: &NbTestEnv) -> Config {
 #[cfg(unix)]
 #[tokio::test]
 async fn list_tasks_notebook_scope_covers_nested_folders() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         client
             .add_todo("Root", None, &["r1".to_string()], &[], None, None)
@@ -69,8 +87,9 @@ async fn list_tasks_notebook_scope_covers_nested_folders() {
 /// Empty scope returns the empty signal, not an error.
 #[tokio::test]
 async fn list_tasks_empty_scope_returns_empty() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let out = client
             .list_tasks_typed(None, Some(TaskStatus::Open), true, None)
@@ -85,8 +104,9 @@ async fn list_tasks_empty_scope_returns_empty() {
 /// and file bytes agree, no orphan tag line in the body.
 #[tokio::test]
 async fn edit_tags_shrink_keeps_grouped_section() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
             .add_todo(
@@ -135,8 +155,9 @@ async fn edit_tags_shrink_keeps_grouped_section() {
 /// `list --tags`), so show and bytes must agree.
 #[tokio::test]
 async fn edit_note_tags_shrink_to_single_keeps_tag() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
             .add_note(
@@ -174,8 +195,9 @@ async fn edit_note_tags_shrink_to_single_keeps_tag() {
 /// Removing the last tag drops the section entirely.
 #[tokio::test]
 async fn edit_tags_remove_all_drops_section() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let outcome = client
             .add_todo("Solo", None, &[], &["solo".to_string()], None, None)
