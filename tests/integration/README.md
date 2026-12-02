@@ -120,11 +120,16 @@ call.
 
 ## Environment scrubbing and tool resolution (closed)
 
-`configure_std` (and hence `nb_command()`) scrubs `GIT_*`,
-`NBRC_PATH`, and `NB_NOTEBOOK_PATH`: a leaked parent value for
-any of them cannot reach the child. Only the init command sets
-`NB_NOTEBOOK_PATH`, explicitly to the stub; every other child
-resolves through `.current`.
+`configure_std` (and hence `nb_command()`) scrubs `GIT_*`
+(case-sensitive on Unix, ASCII case-insensitive on Windows —
+mixed-case spellings redirect there too), `NBRC_PATH`, and
+`NB_NOTEBOOK_PATH`: `env_clear` plus a filtered parent snapshot
+means a leaked parent value for any of them cannot reach the
+child, by construction rather than by enumerating what happens
+to be observable. Only the init command sets `NB_NOTEBOOK_PATH`,
+explicitly to the stub; every other child resolves through
+`.current`. Pre-existing command entries do not survive the
+clear — only post-scrub overrides do.
 
 `git` itself resolves once per process via `git_binary()`
 (inherited `PATH`, then platform system dirs with executable

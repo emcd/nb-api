@@ -48,16 +48,10 @@ const ENV_VARS_OF_INTEREST: &[&str] = &[
     "NB_API_INDEX_SPLICE_PAUSE_MS",
 ];
 
-/// All `GIT_*` routing vars used in the blast-by-prefix scrub. Exposed
-/// so tests can assert per-var child-env presence / absence.
-pub const GIT_ROUTING_VARS: &[&str] = &[
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_WORK_TREE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
+/// Single source of truth for the routing-var set lives in the
+/// crate (`nb_api::GIT_ROUTING_ENV_VARS`, the fixed scrub list);
+/// this alias keeps the established test-side name stable.
+pub use nb_api::GIT_ROUTING_ENV_VARS as GIT_ROUTING_VARS;
 
 /// Serializes environment mutations across integration tests so that
 /// concurrent tests cannot observe each other's poison vars or

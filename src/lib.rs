@@ -43,7 +43,9 @@ pub use gate::registry_len;
 pub use error::{IoError, IoErrorKind, NbError, ParseErrorKind};
 pub use fingerprint::{Fingerprint, fingerprint as compute_fingerprint};
 pub use git::{derive_git_notebook_name, git_rev_parse};
-pub use git_env::{leaked_git_names, scrub_git_env, scrub_git_env_std};
+pub use git_env::{
+    GIT_ROUTING_ENV_VARS, leaked_git_names, scrub_git_env, scrub_git_env_std,
+};
 pub use nbrc::ResolutionMode;
 pub use parser::{
     BodyFragments, DocumentKind, NoteDocument, ParseContext,

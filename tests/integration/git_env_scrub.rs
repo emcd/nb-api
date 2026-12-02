@@ -58,15 +58,18 @@ async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
 }
 
 /// Assert on the built child command itself — not by spawning a
-/// probe child — that parent-inherited `GIT_*` routing vars do not
-/// survive `configure_std` with a value. The scrub enumerates the
-/// *parent* environment, so the poison must live in the parent:
-/// seed it process-globally under the harness lock with snapshot
-/// restore (the file's established idiom), build the command, and
-/// assert `get_envs` shows no `Some` value for any routing var
-/// (`env_remove` entries surface as `None`). No child is spawned,
-/// so there is no platform executable or exit status to assert —
-/// and nothing to be flaky.
+/// probe child — that no `GIT_*` routing var reaches it: the parent
+/// is poisoned process-globally under the harness lock (the file's
+/// established idiom) with the six routing vars plus an unknown
+/// future `GIT_*` name, `configure_std` rebuilds the child env from
+/// a cleared slate plus a prefix-filtered parent snapshot, and
+/// `get_envs` must show none of the seeded names — unknown ones
+/// included, so the expectation does not depend on the scrub's
+/// implementation list. The fixture's own deliberate `GIT_CONFIG_*`
+/// entries (deterministic git config, set after the scrub) are
+/// unaffected and unasserted here. No child is spawned, so there
+/// is no platform executable or exit status to assert — and
+/// nothing to be flaky.
 ///
 /// This is the blast-by-prefix coverage: a regression to a
 /// single-var allowlist (e.g. only scrubbing `GIT_DIR`) would let
@@ -86,26 +89,31 @@ fn configure_std_scrubs_all_git_routing_vars() {
     use crate::common::{EnvSnapshot, lock_env};
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let _guard = lock_env();
-    let _snap = EnvSnapshot::capture(GIT_ROUTING_VARS);
+    let mut snapshot_vars: Vec<&str> = GIT_ROUTING_VARS.to_vec();
+    snapshot_vars.push("GIT_FUTURE_REDIRECT");
+    let _snap = EnvSnapshot::capture(&snapshot_vars);
     // SAFETY: serialized by ENV_LOCK; EnvSnapshot restores on drop.
-    for var in GIT_ROUTING_VARS {
+    // Poison the six routing vars plus an unknown future `GIT_*`
+    // name: the prefix filter must drop all of them.
+    for var in GIT_ROUTING_VARS
+        .iter()
+        .chain(["GIT_FUTURE_REDIRECT"].iter())
+    {
         unsafe { std::env::set_var(var, "/nonexistent-git-routing-poison") };
     }
     let mut cmd = StdCommand::new("true");
     env.configure_std(&mut cmd);
     let envs: Vec<_> = cmd.get_envs().collect();
-    // Every seeded key must be present as an explicit removal:
-    // `all()` over a missing entry would pass vacuously, hiding a
-    // scrub that drops `env_remove` entirely.
-    for var in GIT_ROUTING_VARS {
-        let entries: Vec<_> =
-            envs.iter().filter(|(k, _)| *k == OsStr::new(var)).collect();
-        assert_eq!(
-            entries.len(),
-            1,
-            "configure_std must explicitly remove {var}"
+    let mut forbidden: Vec<&str> = GIT_ROUTING_VARS.to_vec();
+    // An unknown future `GIT_*` name, seeded in the parent like the
+    // rest: the prefix filter must drop it too, so this expectation
+    // does not depend on the scrub's implementation list.
+    forbidden.push("GIT_FUTURE_REDIRECT");
+    for var in forbidden {
+        assert!(
+            !envs.iter().any(|(k, _)| *k == OsStr::new(var)),
+            "child env should not carry {var}"
         );
-        assert!(entries[0].1.is_none(), "child env should not carry {var}");
     }
     // Explicit per-child override after the scrub must survive.
     cmd.env("GIT_DIR", "/explicit-override");
