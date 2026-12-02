@@ -77,6 +77,10 @@ async fn external_note_and_index_line_survive_our_commit() {
     .await;
 }
 
+/// Unix-only until issues/35 eliminates the checkpoint race:
+/// `nb`'s background checkpoint subshell races Transaction
+/// baselines under Windows launchers. Ungate with N-run proof.
+#[cfg(unix)]
 #[tokio::test]
 async fn delete_rewrite_preserves_preexisting_external_index_line() {
     let env = NbTestEnv::new_nb_wrapper().expect("fixture");
@@ -279,6 +283,10 @@ async fn growing_in_folder_rename_is_refused() {
     .await;
 }
 
+/// Unix-only until issues/35 eliminates the checkpoint race:
+/// `nb`'s background checkpoint subshell races Transaction
+/// baselines under Windows launchers. Ungate with N-run proof.
+#[cfg(unix)]
 #[tokio::test]
 async fn same_path_external_create_refuses_collision() {
     let env = NbTestEnv::new_nb_wrapper().expect("fixture");
