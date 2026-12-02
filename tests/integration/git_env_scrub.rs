@@ -38,7 +38,7 @@ use nb_api::{Config, NbClient};
 #[cfg(unix)]
 #[tokio::test]
 async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, true, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -57,8 +57,16 @@ async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
     .await;
 }
 
-/// Spawn a child via the fixture's `configure_std` and assert that
-/// none of the `GIT_*` routing vars are present in the child's env.
+/// Assert on the built child command itself — not by spawning a
+/// probe child — that parent-inherited `GIT_*` routing vars do not
+/// survive `configure_std` with a value. The scrub enumerates the
+/// *parent* environment, so the poison must live in the parent:
+/// seed it process-globally under the harness lock with snapshot
+/// restore (the file's established idiom), build the command, and
+/// assert `get_envs` shows no `Some` value for any routing var
+/// (`env_remove` entries surface as `None`). No child is spawned,
+/// so there is no platform executable or exit status to assert —
+/// and nothing to be flaky.
 ///
 /// This is the blast-by-prefix coverage: a regression to a
 /// single-var allowlist (e.g. only scrubbing `GIT_DIR`) would let
@@ -67,25 +75,51 @@ async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
 /// earlier `..._leaked_git_dir` test covers the most-cited var
 /// specifically; this one is the all-vars coverage.
 ///
-/// The probe is the Unix `env` command which prints every inherited
-/// variable to stdout in `NAME=VALUE` form.
+/// The ordering contract is pinned too: a `GIT_*` var set on the
+/// command *after* `configure_std` survives (the scrub documents
+/// pass-before-chaining), proving removal applies to inherited
+/// state, not to explicit per-child overrides.
 #[test]
 fn configure_std_scrubs_all_git_routing_vars() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
-    with_leaked_git_env(|| {
-        let mut cmd = StdCommand::new("env");
-        env.configure_std(&mut cmd);
-        let output = cmd.output().expect("spawn env probe");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for var in GIT_ROUTING_VARS {
-            let prefix = format!("{var}=");
-            assert!(
-                !stdout.lines().any(|l| l.starts_with(&prefix)),
-                "child env should not contain {var}, but it leaked; \
-                 full child env:\n{stdout}"
-            );
-        }
-    });
+    use std::ffi::OsStr;
+
+    use crate::common::{EnvSnapshot, lock_env};
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
+    let _guard = lock_env();
+    let _snap = EnvSnapshot::capture(GIT_ROUTING_VARS);
+    // SAFETY: serialized by ENV_LOCK; EnvSnapshot restores on drop.
+    for var in GIT_ROUTING_VARS {
+        unsafe { std::env::set_var(var, "/nonexistent-git-routing-poison") };
+    }
+    let mut cmd = StdCommand::new("true");
+    env.configure_std(&mut cmd);
+    let envs: Vec<_> = cmd.get_envs().collect();
+    // Every seeded key must be present as an explicit removal:
+    // `all()` over a missing entry would pass vacuously, hiding a
+    // scrub that drops `env_remove` entirely.
+    for var in GIT_ROUTING_VARS {
+        let entries: Vec<_> =
+            envs.iter().filter(|(k, _)| *k == OsStr::new(var)).collect();
+        assert_eq!(
+            entries.len(),
+            1,
+            "configure_std must explicitly remove {var}"
+        );
+        assert!(entries[0].1.is_none(), "child env should not carry {var}");
+    }
+    // Explicit per-child override after the scrub must survive.
+    cmd.env("GIT_DIR", "/explicit-override");
+    let envs: Vec<_> = cmd.get_envs().collect();
+    let entries: Vec<_> = envs
+        .iter()
+        .filter(|(k, _)| *k == OsStr::new("GIT_DIR"))
+        .collect();
+    assert_eq!(entries.len(), 1, "exactly one GIT_DIR entry expected");
+    assert_eq!(
+        entries[0].1,
+        Some(OsStr::new("/explicit-override")),
+        "explicit post-scrub override must survive"
+    );
 }
 
 /// `git_rev_parse` is the only direct `git` subprocess spawn in the

@@ -12,6 +12,7 @@ use std::future::Future;
 use std::sync::{Mutex, MutexGuard};
 
 use nb_api::testing::NbTestEnv;
+use nb_api::testing::git_binary;
 
 /// All env vars the env-mutating helpers may read, write, or
 /// restore. `PATH` and `SHIM_OUTPUT` are included so the
@@ -238,6 +239,11 @@ fn env_snapshot_restores_path_and_shim_output_on_panic() {
 
     let result = std::panic::catch_unwind(|| {
         let _snap = EnvSnapshot::capture(ENV_VARS_OF_INTEREST);
+        // Prime absolute `git` resolution before poisoning (clean
+        // ambient under the harness lock): concurrent lock-free
+        // fixture setup must not resolve — or miss — `git` inside a
+        // poisoned window.
+        let _ = git_binary();
         // SAFETY: serialized by ENV_LOCK (held by `_guard`
         // declared outside this closure).
         unsafe {
@@ -281,21 +287,60 @@ fn env_snapshot_restores_path_and_shim_output_on_panic() {
 
 /// `NbTestEnv::new_nb_wrapper` must succeed while process `PATH` lacks `bash`/`nb`.
 ///
-/// Regression for `nb-api:issues/api/7`: fixture init used to resolve
-/// `nb` via the parent process PATH and inherit it into the child, so
-/// concurrent PATH poison (`/poisoned/path`) produced
-/// `/usr/bin/env: 'bash': No such file or directory` under parallel
-/// `cargo test --release`.
+/// `nb` is resolved without the parent process `PATH`, so fixture
+/// init succeeds even under concurrent PATH poisoning. Unix-only:
+/// the poison model (a `PATH` without `bash`) is Unix-PATH-shaped;
+/// Windows coverage of the hermetic path comes from the hermetic
+/// tests, and `nb`-backed execution has no Windows standing per
+/// the no-`nb`-on-Windows directive.
+#[cfg(unix)]
 #[test]
 fn nb_test_env_new_survives_poisoned_process_path() {
     let _guard = lock_env();
     let _snap = EnvSnapshot::capture(ENV_VARS_OF_INTEREST);
+    // Prime absolute `git` resolution before poisoning (clean
+    // ambient under the harness lock); see the hermetic test below.
+    let _ = git_binary();
     // SAFETY: serialized by ENV_LOCK; EnvSnapshot restores on drop.
     unsafe {
         std::env::set_var("PATH", "/poisoned/path/issues-api-7");
     }
     let env = NbTestEnv::new_nb_wrapper()
         .expect("fixture must init despite poisoned process PATH");
+    assert!(
+        env.nb_dir().join(".current").is_file(),
+        "notebook fixture must exist on disk"
+    );
+}
+
+/// Hermetic counterpart to the `issues/api/7` regression above:
+/// `new_hermetic` cannot skip its commits the way the `nb`-backed
+/// path skips its baseline, so its `git` resolves once via
+/// `git_binary()` — primed here before poisoning, while the ambient
+/// is clean under the harness lock — and stays immune to the poison
+/// window. Unix-only, mirroring the test above (same PATH-poison
+/// model; hermetic Windows coverage comes from the hermetic
+/// behavior tests).
+#[cfg(unix)]
+#[test]
+fn nb_test_env_new_hermetic_survives_poisoned_process_path() {
+    let _guard = lock_env();
+    let _snap = EnvSnapshot::capture(ENV_VARS_OF_INTEREST);
+    // Prime absolute `git` resolution AFTER locking (ambient is
+    // clean only under the lock: every `PATH` mutator serializes on
+    // it, lock-free code never mutates) and BEFORE poisoning, so
+    // off-list `git` installations keep working under poison.
+    let _ = git_binary();
+    // SAFETY: serialized by ENV_LOCK; EnvSnapshot restores on drop.
+    unsafe {
+        std::env::set_var("PATH", "/poisoned/path/issues-api-7");
+    }
+    let env = NbTestEnv::new_hermetic()
+        .expect("hermetic fixture must init despite poisoned PATH");
+    // `expect` above is the proof: hermetic init runs `git init`
+    // plus the Initialize commit and errors on any failure, so
+    // success means HEAD peels. (Deliberately no `git` probe here:
+    // the probe itself would need a PATH the test just poisoned.)
     assert!(
         env.nb_dir().join(".current").is_file(),
         "notebook fixture must exist on disk"

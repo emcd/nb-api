@@ -323,7 +323,7 @@ async fn show_accepts_extensionless_file() {
     // `nb` treats extensionless files as text by default
     // (`nb show --type text` returns 0 for extensionless
     // selectors). The semantic check accepts them.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -424,7 +424,7 @@ async fn show_rejects_zip_extension() {
 
 #[tokio::test]
 async fn show_rejects_folder_selector() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -461,7 +461,7 @@ async fn show_probe_failure_falls_through_to_command_failed() {
     // the show method MUST fall through to the original read so
     // the existing missing-selector diagnostic is preserved. The
     // probe error MUST NOT be substituted with UnsupportedShowTarget.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -556,7 +556,7 @@ async fn show_probe_sweep_over_mixed_items() {
 /// into the diagnostic.
 #[tokio::test]
 async fn show_note_missing_selector_notfound_carries_qualified_id_verbatim() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -598,7 +598,7 @@ async fn show_note_missing_selector_notfound_carries_qualified_id_verbatim() {
 #[tokio::test]
 async fn show_note_nonexistent_notebook_returns_not_found_when_create_disabled()
  {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -644,7 +644,7 @@ async fn show_note_nonexistent_notebook_returns_not_found_when_create_disabled()
 #[tokio::test]
 async fn show_note_qualified_selector_nonexistent_notebook_propagates_typed_not_found()
  {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -702,7 +702,7 @@ async fn show_note_qualified_selector_nonexistent_notebook_propagates_typed_not_
 
 #[tokio::test]
 async fn show_notebook_path_without_nb_dir_uses_default_store() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         // Drop NB_DIR so resolution falls back to the default
         // store: no refusal, no shell-out to the CLI. Restored by

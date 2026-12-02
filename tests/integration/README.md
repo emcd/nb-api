@@ -118,13 +118,23 @@ and helper to abstract over implementations that never
 diverge. See `home:reviews/41` for the advisory behind this
 call.
 
-## Environment scrubbing (closed)
+## Environment scrubbing and tool resolution (closed)
 
 `configure_std` (and hence `nb_command()`) scrubs `GIT_*`,
 `NBRC_PATH`, and `NB_NOTEBOOK_PATH`: a leaked parent value for
 any of them cannot reach the child. Only the init command sets
 `NB_NOTEBOOK_PATH`, explicitly to the stub; every other child
-resolves through `.current`. (Probed first with an isolated
-`env`-child under a leaked parent value, which passed through
-before the scrub and is now asserted absent by
-`configure_std_scrubs_nb_routing_vars`.)
+resolves through `.current`.
+
+`git` itself resolves once per process via `git_binary()`
+(inherited `PATH`, then platform system dirs with executable
+checks, absolute-anchored before caching), cached and immune to
+later `PATH` mutation: fixture creation runs outside the harness
+env lock while poison tests hold a git-less `PATH`, and hermetic
+init cannot skip its commits. Poison tests prime the resolution
+after locking and before poisoning (ambient is clean only under
+the lock, by lock discipline), so off-list `git` installations
+also survive poison windows; without priming, poisoned first-use
+on off-list hosts still fails. The resolver core is unit-covered
+for `PATH` precedence, both `PATH` spellings, and cold-cache
+ordering.

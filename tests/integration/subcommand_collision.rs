@@ -21,7 +21,7 @@ fn config_for(env: &NbTestEnv) -> Config {
 
 #[tokio::test]
 async fn subcommand_colliding_folders_resolve_directly() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");

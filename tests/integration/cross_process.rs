@@ -122,8 +122,9 @@ async fn delete_rewrite_preserves_preexisting_external_index_line() {
 
 #[tokio::test]
 async fn splice_window_append_is_preserved() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         // Strict tail-window assertions apply where the amended spec's
@@ -337,8 +338,9 @@ async fn same_path_external_create_refuses_collision() {
 
 #[tokio::test]
 async fn stale_foreign_lock_is_reaped_but_live_lock_is_not() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
+        assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
         let root = client.show_notebook_path(None).await.expect("path");
         let lock = root.join(".nb-api-index.lock");
@@ -390,4 +392,12 @@ fn git_capture(root: &std::path::Path, args: &[&str]) -> String {
     let out = cmd.output().expect("git");
     assert!(out.status.success(), "git {args:?} failed: {out:?}");
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn assert_notebook_settled(env: &NbTestEnv) {
+    let root = env.nb_dir().join(env.notebook());
+    let head = git_capture(&root, &["rev-parse", "--verify", "HEAD^{commit}"]);
+    assert!(!head.trim().is_empty(), "HEAD peels to a commit");
+    let status = git_capture(&root, &["status", "--porcelain"]);
+    assert!(status.trim().is_empty(), "tracked tree dirty: {status:?}");
 }

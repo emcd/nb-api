@@ -64,5 +64,5 @@ mod binary;
 mod env;
 mod home;
 
-pub use binary::{fixture_child_path, nb_binary};
+pub use binary::{fixture_child_path, git_binary, nb_binary};
 pub use env::{NbFailure, NbTestEnv, NbTestEnvBuilder, NbTestError};

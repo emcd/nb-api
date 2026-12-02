@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, ExitStatus, Stdio};
 
@@ -6,7 +7,7 @@ use crate::git_env::scrub_git_env_std;
 #[cfg(feature = "testing-tokio")]
 use tokio::process::Command as TokioCommand;
 
-use super::binary::{fixture_child_path, nb_binary};
+use super::binary::{fixture_child_path, git_binary, nb_binary};
 
 const DEFAULT_NOTEBOOK: &str = "scratch";
 
@@ -483,7 +484,18 @@ impl NbTestEnv {
         dir: &Path,
         args: &[&str],
     ) -> Result<String, NbTestError> {
-        let mut cmd = StdCommand::new("git");
+        // `git` resolves once per process from a clean environment
+        // (see `git_binary`): fixture creation runs outside the
+        // harness env lock while a concurrent poison test
+        // (`issues/api/7`) may hold a `PATH` without `git`.
+        // Hermetic init cannot skip its commits the way `nb`-backed
+        // init skips its baseline, so the absolute path keeps setup
+        // immune to later `PATH` mutation. Unresolvable hosts fall
+        // back to plain `git`, preserving old behavior.
+        let program = git_binary()
+            .map(|p| p.as_os_str().to_os_string())
+            .unwrap_or_else(|| OsString::from("git"));
+        let mut cmd = StdCommand::new(&program);
         scrub_git_env_std(&mut cmd);
         cmd.env("HOME", &self.home_dir);
         cmd.env("GIT_AUTHOR_NAME", GIT_AUTHOR_NAME);

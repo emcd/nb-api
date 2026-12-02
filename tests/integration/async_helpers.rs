@@ -18,6 +18,10 @@ use crate::common::with_isolated_env;
 /// `NB_DIR` and `HOME` must succeed and produce the expected `nb`
 /// output (`nb --version` reports the version we pinned the qa
 /// workflow to).
+///
+/// Unix-only: spawns the real `nb` CLI, which has no standing on
+/// Windows per the no-`nb`-on-Windows directive.
+#[cfg(unix)]
 #[cfg(feature = "testing-tokio")]
 #[tokio::test]
 async fn nb_command_async_spawns_nb_with_fixture_env() {
