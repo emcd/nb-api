@@ -22,6 +22,7 @@ mod native_nbrc;
 mod native_reads;
 mod native_reads_guard;
 mod native_reads_support;
+mod native_reads_tripwire;
 mod note_identity;
 mod show_line_wrap;
 mod show_probe;

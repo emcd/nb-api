@@ -1,5 +1,7 @@
 //! Native read path: parity against the live `nb` CLI oracle,
-//! plus a no-spawn proof and confinement coverage.
+//! plus confinement coverage. The setup-inclusive no-spawn proof
+//! lives in `native_reads_tripwire` (Unix-only shim; the hermetic
+//! behavior it guards runs on Windows via the pinned battery here).
 //!
 //! The battery covers paths, numeric ids (root and
 //! folder-qualified), exact titles, basenames, colliding folders,
@@ -508,128 +510,6 @@ async fn oracle_show_matches_live_nb() {
         panic!("notebook tree would not settle across retries");
     })
     .await;
-}
-
-/// No `nb` subprocess may spawn on the native path: the shim logs
-/// every invocation to a file and fails, so an empty log plus
-/// successful reads proves zero spawns. A frozen tree hash before
-/// and after proves no background checkpoint moved the comparison.
-///
-/// Unix-only: relies on a `sh` counting shim on `PATH`.
-#[cfg(unix)]
-#[allow(clippy::await_holding_lock)]
-#[tokio::test]
-async fn native_show_spawns_no_nb() {
-    use std::os::unix::fs::PermissionsExt;
-
-    use crate::common::{EnvSnapshot, lock_env};
-
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
-    // Seed before poisoning `PATH` (transactions never spawn `nb`).
-    with_isolated_env(&env, false, || async {
-        let client = NbClient::new(&config_for(&env)).expect("client");
-        let root = env.nb_dir().join(env.notebook());
-        seed(&client, &root).await;
-    })
-    .await;
-
-    let root = env.nb_dir().join(env.notebook());
-    // Frozen oracle: quiesce background checkpoints from seeding,
-    // then require the content hash unchanged after the run.
-    let frozen = quiesce(&root);
-
-    let _guard = lock_env();
-    let _snap = EnvSnapshot::capture(&["NB_DIR", "HOME", "PATH"]);
-    let dir = env.nb_dir().join("deadbin");
-    std::fs::create_dir_all(&dir).expect("deadbin");
-    let log = dir.join("calls.log");
-    let shim = dir.join("nb");
-    std::fs::write(
-        &shim,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexit 1\n",
-            log.display()
-        ),
-    )
-    .expect("write shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod shim");
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let mut new_path = dir.into_os_string();
-    new_path.push(":");
-    new_path.push(path_var);
-    // SAFETY: serialized by ENV_LOCK; restored by `_snap` on drop.
-    unsafe { std::env::set_var("PATH", new_path) };
-    unsafe { std::env::set_var("NB_DIR", env.nb_dir()) };
-    unsafe { std::env::set_var("HOME", env.home_dir()) };
-
-    let native = NbClient::new(&config_for(&env)).expect("native");
-    let nb = env.notebook();
-    let root_one = format!("{nb}:1");
-    // All four read surfaces, Selector and Path targets: every
-    // success below proves its path spawned zero `nb` processes,
-    // since any spawn is recorded in the counter log and fails.
-    for id in [
-        "hello_title.md",
-        "Hello Title",
-        "work/a.md",
-        "work/do_the_thing.todo.md",
-        root_one.as_str(),
-        "plain",
-    ] {
-        let shown = native
-            .show_note(id, None)
-            .await
-            .expect("native show must succeed with dead nb");
-        assert!(!shown.path.is_empty(), "empty path for {id:?}");
-        for target in [
-            NoteTarget::selector(id),
-            NoteTarget::path(shown.path.as_str()),
-        ] {
-            native
-                .show_note_lines(target.clone(), Some(1), Some(10), None)
-                .await
-                .expect("native lines must succeed with dead nb");
-            native
-                .search_note_lines(target.clone(), "body", None)
-                .await
-                .expect("native search must succeed with dead nb");
-            native
-                .read_note_source_bytes(target, None)
-                .await
-                .expect("native bytes must succeed with dead nb");
-        }
-    }
-    // Folders and missing selectors stay typed without spawns.
-    let err = format!(
-        "{:?}",
-        native
-            .show_note("todos", None)
-            .await
-            .expect_err("folder show")
-    );
-    assert!(err.contains("folder"), "{err:?}");
-    let err = format!(
-        "{:?}",
-        native
-            .show_note("nope-missing.md", None)
-            .await
-            .expect_err("missing show")
-    );
-    assert!(err.contains("NotFound"), "{err:?}");
-    // The counter log must not exist: zero spawn attempts, not
-    // merely zero successful spawns.
-    assert!(
-        !log.exists(),
-        "native path spawned nb: {:?}",
-        std::fs::read_to_string(&log).unwrap_or_default()
-    );
-    // The tree must not have moved under the comparison.
-    assert_eq!(
-        tree_listing(&root).expect("oracle must read"),
-        frozen,
-        "notebook tree moved during native reads"
-    );
 }
 
 /// Intended native divergences from `nb` behavior (each is a
