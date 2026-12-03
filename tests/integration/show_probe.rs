@@ -1,17 +1,12 @@
-//! Regression tests for the `nb-api 0.2.0` show probe: native
-//! textual-classification via `nb show <selector> --type text`,
-//! with a new typed error variant for non-textual targets.
+//! Regression tests for the show probe: native textual
+//! classification by extension, with a typed error variant for
+//! non-textual targets.
 //!
-//! `NbClient::show_note` probes the selector's classification via
-//! `nb show <selector> --type text` first; if `nb` reports the
-//! type is not text, the method follows up with
-//! `nb show <selector> --type` to recover the `actual_type` and
-//! returns [`NbError::UnsupportedShowTarget`]. When both probes
-//! fail (selector not found, internal error), the method falls
-//! through to the original show path and returns its error or
-//! output unchanged. The semantic check delegates "what is text"
-//! to `nb` itself, so forward compatibility is automatic as `nb`
-//! adds new textual types.
+//! `NbClient::show_note` classifies the resolved path natively: folders
+//! and non-textual extensions yield
+//! [`NbError::UnsupportedShowTarget`] carrying the `actual_type`
+//! (extension or `"folder"`); missing selectors fall through to the
+//! typed [`NbError::NotFound`] with the qualified selector verbatim.
 //!
 //! See `nb-api:proposals/add-0-2-0-foundation/specifications/13`
 //! (public-api-surface specification) and
@@ -28,48 +23,29 @@ fn show_text(note: &nb_api::ShowNote) -> String {
 
 /// Add a note with an explicit extension to the fixture's notebook.
 ///
-/// The public `NbClient::add_note` API does not expose a `--type` flag,
-/// but `nb add` accepts one. Tests that need an arbitrary extension
-/// use the fixture's `nb_command()` to invoke `nb add` directly.
-///
-/// Unix-only (like its callers): `nb add <notebook>:` is a
-/// qualified-selector operation nb 7.24.0 cannot run under Git Bash on
-/// Windows (see todos/api/9).
-#[cfg(unix)]
-fn add_note_with_type(
-    env: &NbTestEnv,
-    notebook: &str,
+/// Hermetic (all platforms): goes through the native transaction
+/// pipeline with an explicit `<title>.<extension>` path, so the
+/// note lands in `.index` with numeric id 1 like the old
+/// `nb add --type` setup did — without spawning `nb`.
+async fn add_note_with_type(
+    client: &nb_api::NbClient,
     title: &str,
     content: &str,
     extension: &str,
 ) {
-    let mut cmd = env.nb_command();
-    cmd.arg("add")
-        .arg(format!("{notebook}:"))
-        .arg("--title")
-        .arg(title)
-        .arg("--content")
-        .arg(content)
-        .arg("--type")
-        .arg(extension);
-    let output = cmd.output().expect("spawn nb add --type");
-    assert!(
-        output.status.success(),
-        "nb add --type {extension} failed: status={:?} stdout={} stderr={}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
+    let mut tx = client.transaction(None).await.expect("tx");
+    tx.add_note(&format!("{title}.{extension}"), Some(title), content, &[])
+        .unwrap();
+    tx.commit().await.expect("commit");
 }
 
-// Unix-only (these 10 probe tests): `nb show <notebook>:<selector>` and
-// `nb add --type <ext>` are qualified-selector operations. nb 7.24.0
-// interpolates the Windows notebook path into a bash `[[ =~ ]]` regex,
-// which fails under Git Bash with "trailing backslash" (see todos/api/9).
-#[cfg(unix)]
+// Hermetic (`NbTestEnv::new_hermetic()`, all platforms): setup and
+// reads are fully native, so the pre-0.5.0 Unix gate (nb 7.24.0
+// qualified-selector `[[ =~ ]]` regex failing under Git Bash on
+// Windows, see todos/api/9) is gone with the `nb` dependency.
 #[tokio::test]
 async fn show_accepts_md_extension() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -95,10 +71,9 @@ async fn show_accepts_md_extension() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_txt_extension() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -108,7 +83,7 @@ async fn show_accepts_txt_extension() {
         })
         .expect("client construction");
 
-        add_note_with_type(&env, env.notebook(), "beta", "hello txt", "txt");
+        add_note_with_type(&client, "beta", "hello txt", "txt").await;
 
         let output = show_text(
             &client.show_note("1", None).await.expect("show .txt note"),
@@ -121,10 +96,17 @@ async fn show_accepts_txt_extension() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn show_accepts_org_extension() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+async fn show_accepts_org_extension_via_direct_seed() {
+    // Native read compatibility: pre-existing `.org` files open by
+    // path like any other text (native classifier marks them
+    // textual; the read path retries unsupported structured
+    // formats as Note). Seeded by direct write — the transaction
+    // pipeline refuses `.org` at commit time (see the
+    // commit-refusal test below), so direct seeding is the only
+    // way to exercise the read side. Mirrors the pinned battery's
+    // `noorg.org → Path` case in `native_reads.rs`.
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -134,23 +116,36 @@ async fn show_accepts_org_extension() {
         })
         .expect("client construction");
 
-        add_note_with_type(&env, env.notebook(), "gamma", "hello org", "org");
+        std::fs::write(
+            env.nb_dir().join(env.notebook()).join("gamma.org"),
+            "# gamma\nhello org\n",
+        )
+        .expect("seed .org file");
 
         let output = show_text(
-            &client.show_note("1", None).await.expect("show .org note"),
+            &client
+                .show_note("gamma.org", None)
+                .await
+                .expect("show .org"),
         );
         assert!(
             output.contains("hello org"),
-            "show output missing content: {output:?}"
+            "show .org output missing content: {output:?}"
         );
     })
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn show_accepts_text_extension() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+async fn commit_refuses_org_extension_as_unsupported_format() {
+    // Native write refusal (distinct from read compatibility
+    // above): the transaction pipeline rejects recognized-yet-
+    // unparseable formats at commit time with
+    // `UnsupportedDocumentFormat` (P3+ roadmap in
+    // `src/parser/dispatch.rs`: Org, AsciiDoc, LaTeX land as
+    // separate parser modules). The `.org` note never lands, so
+    // there is nothing to show.
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -160,13 +155,32 @@ async fn show_accepts_text_extension() {
         })
         .expect("client construction");
 
-        add_note_with_type(
-            &env,
-            env.notebook(),
-            "delta",
-            "hello text",
-            "text",
+        let mut tx = client.transaction(None).await.expect("tx");
+        tx.add_note("gamma.org", Some("gamma"), "hello org", &[])
+            .unwrap();
+        let err = format!("{:?}", tx.commit().await.expect_err("org refused"));
+        assert!(
+            err.contains("UnsupportedDocumentFormat")
+                || err.contains("unsupported document format"),
+            "expected format refusal, got: {err:?}"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn show_accepts_text_extension() {
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
+    with_isolated_env(&env, false, || async {
+        let client = NbClient::new(&Config {
+            notebook: Some(env.notebook().to_string()),
+            create_notebook: false,
+            allow_top_level_notes: true,
+            ..Config::default()
+        })
+        .expect("client construction");
+
+        add_note_with_type(&client, "delta", "hello text", "text").await;
 
         let output = show_text(
             &client.show_note("1", None).await.expect("show .text note"),
@@ -179,17 +193,13 @@ async fn show_accepts_text_extension() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_todo_via_md_extension() {
-    // `*.todo.md` todo files are textual regardless of whether
-    // `nb show --type` reports `md` (last segment of the
-    // multi-dot extension) or `todo.md` (full multi-dot
-    // extension). The semantic `--type text` check is the
-    // canonical classification; this test verifies the API
-    // accepts todos without depending on the specific
-    // `--type` reporting, which is `nb` version-dependent.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    // `*.todo.md` todo files are textual: the native classifier
+    // resolves the multi-dot `todo.md` suffix to the todo kind.
+    // This test verifies the API accepts todos independently of
+    // any external reporting.
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -214,15 +224,14 @@ async fn show_accepts_todo_via_md_extension() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_source_data_markup_extensions() {
     // Source, data, and markup extensions (`json`, `py`, `rs`,
     // `yaml`, `csv`, etc.) are textual and must be accepted by
-    // `show`. Classification via `nb show --type text` delegates
-    // the "what is text" decision to `nb` itself, so the API
-    // accepts whatever `nb` considers text.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    // `show`. The native classifier carries the extension table, so
+    // unrecognized-but-harmless suffixes fall through to the
+    // Markdown-note fallback.
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -232,29 +241,11 @@ async fn show_accepts_source_data_markup_extensions() {
         })
         .expect("client construction");
 
-        add_note_with_type(
-            &env,
-            env.notebook(),
-            "jsonnote",
-            "{\"k\":\"v\"}",
-            "json",
-        );
-        add_note_with_type(
-            &env,
-            env.notebook(),
-            "pynote",
-            "def f(): pass",
-            "py",
-        );
-        add_note_with_type(
-            &env,
-            env.notebook(),
-            "rsnote",
-            "fn main() {}",
-            "rs",
-        );
-        add_note_with_type(&env, env.notebook(), "yamlnote", "k: v", "yaml");
-        add_note_with_type(&env, env.notebook(), "csvnote", "a,b,c", "csv");
+        add_note_with_type(&client, "jsonnote", "{\"k\":\"v\"}", "json").await;
+        add_note_with_type(&client, "pynote", "def f(): pass", "py").await;
+        add_note_with_type(&client, "rsnote", "fn main() {}", "rs").await;
+        add_note_with_type(&client, "yamlnote", "k: v", "yaml").await;
+        add_note_with_type(&client, "csvnote", "a,b,c", "csv").await;
 
         let json_out =
             show_text(&client.show_note("1", None).await.expect("show .json"));
@@ -282,15 +273,12 @@ async fn show_accepts_source_data_markup_extensions() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn show_accepts_uppercase_extension_via_native_classification() {
-    // `nb` preserves the original case of the file extension. An
-    // uppercase extension (e.g. `.MD`) is still classified as
-    // text by `nb show --type text`. The semantic check accepts
-    // it without the API needing to maintain a case-normalized
-    // whitelist.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    // The native classifier matches extensions ASCII
+    // case-insensitively: an uppercase extension (e.g. `.MD`) is
+    // still text, with no case-normalized whitelist to maintain.
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -300,13 +288,8 @@ async fn show_accepts_uppercase_extension_via_native_classification() {
         })
         .expect("client construction");
 
-        add_note_with_type(
-            &env,
-            env.notebook(),
-            "uppermd",
-            "uppercase content",
-            "MD",
-        );
+        add_note_with_type(&client, "uppermd", "uppercase content", "MD")
+            .await;
 
         let output =
             show_text(&client.show_note("1", None).await.expect("show .MD"));
@@ -320,9 +303,9 @@ async fn show_accepts_uppercase_extension_via_native_classification() {
 
 #[tokio::test]
 async fn show_accepts_extensionless_file() {
-    // `nb` treats extensionless files as text by default
-    // (`nb show --type text` returns 0 for extensionless
-    // selectors). The semantic check accepts them.
+    // Extensionless files are text by default under the native
+    // classifier (no recognized suffix falls through to the
+    // Markdown-note fallback).
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
@@ -334,9 +317,9 @@ async fn show_accepts_extensionless_file() {
         .expect("client construction");
 
         // Write an extensionless file directly into the notebook
-        // dir. `nb add --type` requires an extension, so direct
-        // write is the canonical way to create an extensionless
-        // item.
+        // dir. The transaction pipeline requires an extension, so
+        // direct write is the canonical way to create an
+        // extensionless item.
         let note_path = env.nb_dir().join(env.notebook()).join("extless");
         std::fs::write(&note_path, b"extensionless content\n")
             .expect("write extensionless file");
@@ -355,7 +338,6 @@ async fn show_accepts_extensionless_file() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn show_rejects_audio_extension() {
     // Audio files are non-textual per `nb`'s classification.
@@ -363,7 +345,7 @@ async fn show_rejects_audio_extension() {
     // to the `nb`-reported extension. This is the canonical
     // "non-textual extension rejected" path; `.zip` is exercised
     // in a separate test for the same reason.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -373,7 +355,7 @@ async fn show_rejects_audio_extension() {
         })
         .expect("client construction");
 
-        add_note_with_type(&env, env.notebook(), "mp3file", "x", "mp3");
+        add_note_with_type(&client, "mp3file", "x", "mp3").await;
 
         let result = client.show_note("1", None).await;
         match result {
@@ -391,10 +373,9 @@ async fn show_rejects_audio_extension() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn show_rejects_zip_extension() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -404,7 +385,7 @@ async fn show_rejects_zip_extension() {
         })
         .expect("client construction");
 
-        add_note_with_type(&env, env.notebook(), "epsilon", "x", "zip");
+        add_note_with_type(&client, "epsilon", "x", "zip").await;
 
         let result = client.show_note("1", None).await;
         match result {
@@ -494,16 +475,14 @@ async fn show_probe_failure_falls_through_to_command_failed() {
     .await;
 }
 
-/// Sanity: a single sweep with mixed whitelist + non-whitelist
-/// members confirms ordering and that probes on different items
-/// share the same probe mechanism. The per-extension focused tests
-/// above cover each whitelist member in isolation; this one
-/// confirms the probe is cheap enough that adding many items does
-/// not regress.
-#[cfg(unix)]
+/// Sanity: a single sweep with mixed textual + non-textual members
+/// confirms ordering and that classification is consistent across
+/// items. The per-extension focused tests above cover each member
+/// in isolation; this one confirms classification stays cheap as
+/// the notebook grows.
 #[tokio::test]
 async fn show_probe_sweep_over_mixed_items() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some(env.notebook().to_string()),
@@ -518,8 +497,8 @@ async fn show_probe_sweep_over_mixed_items() {
             .await
             .expect("add .md");
         let alpha_path = alpha.ops[0].path.as_deref().expect("alpha path");
-        add_note_with_type(&env, env.notebook(), "beta", "beta body", "txt");
-        add_note_with_type(&env, env.notebook(), "gamma", "gamma body", "zip");
+        add_note_with_type(&client, "beta", "beta body", "txt").await;
+        add_note_with_type(&client, "gamma", "gamma body", "zip").await;
 
         let ok = show_text(
             &client.show_note(alpha_path, None).await.expect("show .md"),

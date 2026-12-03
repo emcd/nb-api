@@ -9,7 +9,7 @@
 //! followed only by space/tab to EOL) whose trimmed heading text
 //! equals the trimmed title. The validation runs in the caller
 //! process before any subprocess invocation or notebook side
-//! effect (including `resolve_notebook`); no `nb` side effect can
+//! effect (including `resolve_notebook`); no side effect can
 //! result from a rejection.
 //!
 //! See `nb-api:proposals/add-0-2-0-foundation/specifications/13`
@@ -18,18 +18,14 @@
 //! any state-mutating call") and
 //! `nb-api:proposals/add-0-2-0-foundation/designs/2` design note D5.
 //!
-//! # Windows
+//! # Hermetic
 //!
-//! Module is Unix-only (`#![cfg(unix)]`). Every test exercises the
-//! `add_note` collect-then-commit transaction path, which resolves the
-//! notebook through `nb` (and whose commits race nb 7.24.0's background
-//! auto-checkpoint under the Git Bash `.cmd` launcher, intermittently
-//! leaving the notebook dirty for the baseline check). This is the
-//! nb-under-Git-Bash path bug documented in `nb-api:todos/api/9`, not a
-//! nb-api defect. The stable Windows live-nb surface (fixture init,
-//! `notebooks show --path`, direct git ops) is covered elsewhere.
-
-#![cfg(unix)]
+//! Every test builds on `NbTestEnv::new_hermetic()` (git only, no
+//! `nb` spawn) and runs on all platforms. The pre-0.5.0 Unix gate
+//! (nb 7.24.0 background auto-checkpoint racing the second commit
+//! under Git Bash, `nb-api:todos/api/9`) is gone with the `nb`
+//! dependency: native commits have no background checkpoint to
+//! race.
 
 use nb_api::testing::NbTestEnv;
 use nb_api::{Config, NbClient, NbError};
@@ -50,7 +46,7 @@ fn config_for(env: &NbTestEnv) -> Config {
 
 #[tokio::test]
 async fn add_rejects_exact_duplicate_h1() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -84,7 +80,7 @@ async fn add_rejects_exact_duplicate_h1() {
 
 #[tokio::test]
 async fn add_rejects_duplicate_h1_with_leading_blank_lines() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -112,7 +108,7 @@ async fn add_rejects_duplicate_h1_with_leading_blank_lines() {
 
 #[tokio::test]
 async fn add_allows_different_h1_text() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -139,7 +135,7 @@ async fn add_allows_lower_level_headings() {
     // text matches the title. Per CommonMark, H1 requires
     // exactly one opening `#` with a valid whitespace or EOL
     // delimiter.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client construction");
 
@@ -159,7 +155,7 @@ async fn add_allows_lower_level_headings() {
 
 #[tokio::test]
 async fn add_allows_content_without_h1() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -185,7 +181,7 @@ async fn add_allows_no_title_with_h1_in_content() {
     // skipped entirely. A `# Title` first line in `content` is
     // allowed because the user explicitly opted out of title
     // metadata.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -207,7 +203,7 @@ async fn add_validation_skips_on_empty_title() {
     // not nb's), so we assert the result is NOT
     // `DuplicateTitleHeading`. The exact error is `nb`'s
     // responsibility.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client construction");
 
@@ -234,7 +230,7 @@ async fn add_validation_skips_on_empty_title() {
 async fn add_allows_whitespace_only_title_with_h1_in_content() {
     // A title of only whitespace is treated as empty (trimmed
     // empty). The validation is skipped entirely.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -256,7 +252,7 @@ async fn add_allows_case_different_h1() {
     // comparison is byte-exact. `title="Title"` and content
     // `# title` (lowercase) are different by case, so allowed
     // (no fuzzy match per spec).
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -282,7 +278,7 @@ async fn add_carries_verbatim_title_in_duplicate_error() {
     // `DuplicateTitleHeading { title, heading }`:
     // `title` is the user-supplied value, `heading` is the
     // exact source line.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -312,7 +308,7 @@ async fn add_rejects_h1_with_closing_hashes() {
     // `# Title ###`, and similar all render as H1 text "Title".
     // The strict implementation strips the closing hashes before
     // comparison, so any of these forms trigger rejection.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -361,7 +357,7 @@ async fn add_rejects_h1_with_2_leading_spaces() {
     // indentation. `  # Title` (2 spaces) IS an H1 with text
     // "Title". The helper counts leading spaces (must be < 4) and
     // treats the rest as the ATX heading.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client construction");
 
@@ -387,7 +383,7 @@ async fn add_rejects_h1_with_2_leading_spaces() {
 async fn add_rejects_h1_with_3_leading_spaces() {
     // 3 leading spaces is the maximum allowed for ATX H1
     // indentation. `   # Title` IS an H1 with text "Title".
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -413,7 +409,7 @@ async fn add_rejects_h1_with_tab_delimiter() {
     // hash is a space, tab, or end of line. `#\tTitle` IS an H1
     // with text "Title". The helper accepts both space and tab
     // as the delimiter.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -438,7 +434,7 @@ async fn add_allows_4_space_indented_line() {
     // Per CommonMark, 4+ leading spaces is an indented code
     // block, NOT an ATX heading. `    # Title` is a code line
     // with the literal text `# Title`, not an H1.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -462,7 +458,7 @@ async fn add_rejects_literal_trailing_hash() {
     // If the title is "C#", this is a duplicate and triggers
     // rejection. The `heading` field carries the exact source
     // line, NOT a stripped version.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -494,7 +490,7 @@ async fn add_allows_blank_h1_with_closing_hash() {
     // this is NOT flagged as a duplicate even when the title
     // is `"#"` (the title is the literal hash, the heading
     // text is empty).
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client construction");
 
@@ -515,7 +511,7 @@ async fn add_allows_blank_h1_with_multi_closing_hashes() {
     // Same as above but with a multi-hash closing sequence.
     // `# ###` parses as an H1 with empty heading text and ` ###`
     // as the closing sequence. Empty != non-empty, no match.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client construction");
 
@@ -535,7 +531,7 @@ async fn add_rejects_h1_with_closing_hash_when_heading_text_matches_title() {
     // heading text "C#" with ` #` as the closing sequence.
     // Title "C#" matches → reject. The `heading` field carries
     // the exact source line, NOT a stripped version.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client construction");
 
@@ -562,7 +558,7 @@ async fn add_allows_h1_without_space() {
     // `#Title` (no delimiter between hash and text) is not a
     // valid CommonMark ATX H1. The opening `#` must be followed
     // by a space, tab, or end of line.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client =
             NbClient::new(&config_for(&env)).expect("client construction");
@@ -587,7 +583,7 @@ async fn add_validation_runs_before_resolve_notebook() {
     // the only way the rejection can fire (instead of
     // `CommandFailed("notebook not found")`) is if the validation
     // runs first.
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&Config {
             notebook: Some("does-not-exist".to_string()),

@@ -747,18 +747,16 @@ fn git_capture(root: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Index-only dirt (e.g. an external `nb` background checkpoint racing
-/// our gate) is absorbed by the commit instead of refusing.
+/// Index-only dirt (e.g. external `.index` reconciliation droppings)
+/// is absorbed by the commit instead of refusing.
 #[tokio::test]
 async fn index_only_dirt_is_absorbed() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
-        // Resolve the root WITHOUT show_notebook_path: that method
-        // shells `nb` (ensure_notebook), whose fire-and-forget
-        // background checkpoint can land mid-test and stage files
-        // between our dirt setup and the commit under test.
+        // Direct root (no client call): keeps the dirt setup and the
+        // commit under test adjacent with no interleaving spawns.
         let root = env.nb_dir().join(env.notebook());
         let mut tx = client.transaction(None).await.expect("tx");
         tx.add_note("seed.md", None, "x\n", &[]).unwrap();
@@ -783,11 +781,10 @@ async fn index_only_dirt_is_absorbed() {
 
 /// Index-only dirt annotates show_notebook_status output.
 ///
-/// Unix-only: `show_notebook_status` shells `nb <nb>: status`,
-/// which nb 7.24.0 cannot run under Git Bash on Windows
-/// (path-in-regex bug, see todos/api/9 and the git_env_scrub
-/// precedent).
-#[cfg(unix)]
+/// Hermetic, all platforms: `show_notebook_status` is native (git
+/// porcelain plus index-diff annotation, no `nb` spawn), so the
+/// pre-0.5.0 Unix gate (nb 7.24.0 path-in-regex bug under Git Bash)
+/// is gone with the cutover.
 #[tokio::test]
 async fn index_only_status_annotates() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");
@@ -822,9 +819,9 @@ async fn live_index_lock_still_refuses() {
     with_isolated_env(&env, false, || async {
         assert_notebook_settled(&env);
         let client = NbClient::new(&config_for(&env)).expect("client");
-        // Direct root: show_notebook_path shells `nb`, whose
-        // background checkpoint could commit the planted lock file
-        // before the commit under test runs.
+        // Direct root (no client call): the native pipeline never
+        // auto-checkpoints, so the planted lock file survives until
+        // the commit under test runs.
         let root = env.nb_dir().join(env.notebook());
         let mut tx = client.transaction(None).await.expect("tx");
         tx.add_note("seed.md", None, "x\n", &[]).unwrap();

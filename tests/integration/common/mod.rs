@@ -282,14 +282,24 @@ fn env_snapshot_restores_path_and_shim_output_on_panic() {
 /// `NbTestEnv::new_nb_wrapper` must succeed while process `PATH` lacks `bash`/`nb`.
 ///
 /// `nb` is resolved without the parent process `PATH`, so fixture
-/// init succeeds even under concurrent PATH poisoning. Unix-only:
-/// the poison model (a `PATH` without `bash`) is Unix-PATH-shaped;
-/// Windows coverage of the hermetic path comes from the hermetic
-/// tests, and `nb`-backed execution has no Windows standing per
-/// the no-`nb`-on-Windows directive.
+/// init succeeds even under concurrent PATH poisoning.
+///
+/// Live-`nb` harness smoke, Unix-only (the poison model — a `PATH`
+/// without `bash` — is Unix-PATH-shaped, and the init spawns the
+/// real `nb` CLI, which has no Windows standing per the
+/// no-`nb`-on-Windows directive): `#[ignore]`-gated behind the
+/// explicit `live_nb_` opt-in, separate from the seven `oracle_*`
+/// comparisons — the default suite must prove hermetic with no
+/// real `nb` available. Run it with:
+///
+/// ```sh
+/// cargo nextest run --locked --all-features \
+///   --run-ignored all -E 'test(live_nb_)' --no-tests=fail
+/// ```
 #[cfg(unix)]
+#[ignore]
 #[test]
-fn nb_test_env_new_survives_poisoned_process_path() {
+fn live_nb_env_new_survives_poisoned_process_path() {
     let _guard = lock_env();
     let _snap = EnvSnapshot::capture(ENV_VARS_OF_INTEREST);
     // Prime absolute `git` resolution before poisoning (clean

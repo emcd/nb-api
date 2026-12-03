@@ -31,7 +31,7 @@ Each converted `cross_process` test SHALL construct its notebook via `NbTestEnv:
 
 ### Requirement: Splice windows are phase handoffs, not sleeps
 
-The `splice_window_append_is_preserved` test SHALL place both concurrent batches via explicit handoffs with the production splice gates, with no timing assumption on either side.
+The `splice_window_append_is_preserved` test SHALL place both concurrent batches via explicit handoffs with the production splice gates, with no timing assumption on either side, under the explicit strict/fallback placement rule in the scenario below (strict: both batches in the tail gate with collapse-proving retention; elsewhere: both batches riding window-1 sightings with narrowed retention).
 
 #### Scenario: Production gates on sentinel handoffs when armed
 

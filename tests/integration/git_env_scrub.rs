@@ -19,23 +19,18 @@
 
 use std::process::Command as StdCommand;
 
-#[cfg(unix)]
 use crate::common::with_isolated_env;
 use crate::common::{GIT_ROUTING_VARS, with_leaked_git_env};
 use nb_api::testing::NbTestEnv;
-#[cfg(unix)]
 use nb_api::{Config, NbClient};
 
 /// Every `NbClient` public method funnels through the native
 /// pipeline (no `nb` spawns remain after the 0.5.0 cutover).
 /// A successful native `show_notebook_status` (porcelain via the
 /// local `git` spawn) under a leaked `GIT_DIR=/poison` proves the
-/// git spawn site stripped the poison before exec.
-///
-/// Unix-only: `show_notebook_status` reads the notebook git repo,
-/// which nb 7.24.0's background checkpoint races under Git Bash on
-/// Windows (see todos/api/9).
-#[cfg(unix)]
+/// git spawn site stripped the poison before exec. Hermetic
+/// (`NbTestEnv::new_hermetic()`), all platforms: native commits
+/// have no background checkpoint to race.
 #[tokio::test]
 async fn nb_client_exec_does_not_inherit_leaked_git_dir() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");

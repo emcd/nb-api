@@ -19,12 +19,22 @@ use crate::common::with_isolated_env;
 /// output (`nb --version` reports the version we pinned the qa
 /// workflow to).
 ///
-/// Unix-only: spawns the real `nb` CLI, which has no standing on
-/// Windows per the no-`nb`-on-Windows directive.
+/// Live-`nb` harness smoke, Unix-only (spawns the real `nb` CLI;
+/// Windows `CreateProcess` cannot spawn the `.cmd` launcher):
+/// `#[ignore]`-gated behind the explicit `live_nb_` opt-in,
+/// separate from the seven `oracle_*` comparisons — the default
+/// suite must prove hermetic with no real `nb` available. Run it
+/// with:
+///
+/// ```sh
+/// cargo nextest run --locked --all-features \
+///   --run-ignored all -E 'test(live_nb_)' --no-tests=fail
+/// ```
 #[cfg(unix)]
 #[cfg(feature = "testing-tokio")]
+#[ignore]
 #[tokio::test]
-async fn nb_command_async_spawns_nb_with_fixture_env() {
+async fn live_nb_command_async_spawns_with_fixture_env() {
     let env = NbTestEnv::new_nb_wrapper().expect("fixture initialization");
     with_isolated_env(&env, false, || async {
         let mut cmd = env.nb_command_async();

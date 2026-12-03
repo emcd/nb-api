@@ -144,11 +144,8 @@ async fn titleless_create_uses_local_timestamp() {
     .await;
 }
 
-/// Unix-only: numeric-id reads (`show 3` / `show 2`) go through
-/// notebook-qualified selectors (`nb show <nb>:<id> --path`), which nb
-/// 7.24.0 cannot run under Git Bash on Windows (path-in-regex bug,
-/// `nb-api:todos/api/9`).
-#[cfg(unix)]
+/// Numeric-id reads (`show 3` / `show 2`) go through
+/// notebook-qualified selectors natively — hermetic, all platforms.
 #[tokio::test]
 async fn delete_blanks_index_line_and_ids_stay_stable() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");
@@ -480,12 +477,8 @@ async fn numeric_ids_count_folder_lines() {
 }
 
 /// Empty subfolders list successfully once the parent `.index` carries
-/// the folder line (the nb-api:issues/9 repro shape).
-///
-/// Unix-only: `nb list <nb>:<nested>/` crashes under the Windows Git Bash
-/// `.cmd` launcher (nb 7.24.0 lines 4839/5086 `[[` regex on backslash
-/// paths) whenever a parent `.index` is in play (`nb-api:todos/api/9`).
-#[cfg(unix)]
+/// the folder line (the nb-api:issues/9 repro shape). Hermetic, all
+/// platforms: the native list path has no `nb` dependency.
 #[tokio::test]
 async fn list_empty_subfolder_with_parent_index_succeeds() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");

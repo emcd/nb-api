@@ -26,12 +26,12 @@
 
 - [x] 4.1 Add purely-native layout and behavior assertions to the default suite, replacing `nb`-oracle differentials
 - [x] 4.2 Add a dedicated Nextest profile running the retained true-`nb` oracle checks as the complete/extended suite
-- [ ] 4.3 Remove `exec`/`exec_vec`, `nb_program` resolution, and `nb`-only fixture spawns from production paths; retain `ExecutableNotFound` and the integration harness
-- [ ] 4.4 Re-evaluate the Windows-viability spike gating against the hermetic suite and record what remains
+- [x] 4.3 Remove `exec`/`exec_vec`, `nb_program` resolution, and `nb`-only fixture spawns from production paths; retain `ExecutableNotFound` and the integration harness
+- [x] 4.4 Re-evaluate the Windows-viability spike gating against the hermetic suite and record what remains
 
 ## 5. Validation
 
-- [ ] 5.1 Default suite green on the exact entry points with `--all-features` throughout: `cargo test --locked --all-features`, `cargo nextest run --locked --all-features --no-tests=warn`, doctests, release run; clippy clean (default + testing), fmt clean, specs validate; align hook commands to match
-- [ ] 5.2 Classify true independent `nb` comparisons into an explicit oracle set (`#[ignore]`-gated; pure-native safety tests stay unignored in default); extended command `cargo nextest run --locked --all-features --profile oracle --run-ignored all -E '<oracle-set filter>' --no-tests=fail`, failing on empty oracle selection and visibly when `nb` is missing; define `[profile.oracle]` in `.config/nextest.toml`
-- [ ] 5.3 Prove default hermeticity with the logging dead-`nb` tripwire (zero invocations while git-backed tests pass)
+- [x] 5.1 Default suite green on the exact entry points with `--all-features` throughout: `cargo test --locked --all-features`, `cargo nextest run --locked --all-features --no-tests=warn`, doctests, release run; clippy clean (default + testing), fmt clean, specs validate; align hook commands to match
+- [x] 5.2 Classify true independent `nb` comparisons into an explicit oracle set (`#[ignore]`-gated; pure-native safety tests stay unignored in default); extended command `cargo nextest run --locked --all-features --profile oracle --run-ignored all -E '<oracle-set filter>' --no-tests=fail`, failing on empty oracle selection and visibly when `nb` is missing; define `[profile.oracle]` in `.config/nextest.toml`
+- [x] 5.3 Prove default hermeticity with the logging dead-`nb` tripwire (zero invocations while git-backed tests pass). (Proven 2026-12-04 with `NB_API_TEST_NB=/nonexistent/nb` — any live-wrapper call fails loudly on the invalid override: `cargo test --locked --all-features` fully green incl. integration 204/0/9, `cargo nextest run --locked --all-features --no-tests=warn` 430 passed / 14 skipped; the 2 live-`nb` harness smoke tests sit behind the separate `live_nb_` opt-in. Tripwire verdicts green in-suite.)
 - [ ] 5.4 CI green on ubuntu and Windows before requesting review

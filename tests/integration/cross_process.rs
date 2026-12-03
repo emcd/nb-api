@@ -374,8 +374,8 @@ async fn splice_window_append_is_preserved() {
         let strict = block.is_some();
         // Strict workload: B victim lines of 9 bytes each
         // ("v%04d.md" plus newline, B from the probe and at most
-        // 8192 so names fit). Base is 9*B bytes (18 blocks),
-        // rendered is B bytes (10 blocks), stale is 8 blocks:
+        // 8192 so names fit). Base is 9*B bytes (9 blocks),
+        // rendered is B bytes (1 block), stale is 8 blocks:
         // every collapse bound is a multiple of the block size, so
         // the tail splice genuinely engages range-collapse. The
         // non-strict workload keeps the small victim/other pair.

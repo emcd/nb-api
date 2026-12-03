@@ -1,15 +1,9 @@
 //! `edit_note` / `EditMode` removal (0.3.0). Body edits use replace/lines/substring.
 //!
-//! # Windows
-//!
-//! Unix-only (`#![cfg(unix)]`): the replace path runs two
-//! collect-then-commit transactions in quick succession, and nb 7.24.0's
-//! background auto-checkpoint (fired during fixture init) intermittently
-//! races the second commit's dirty baseline check under the Git Bash
-//! `.cmd` launcher. This is the nb-under-Git-Bash limitation documented
-//! in `nb-api:todos/api/9`, not a nb-api defect.
-
-#![cfg(unix)]
+//! Hermetic (`NbTestEnv::new_hermetic()`, all platforms): native
+//! commits have no background checkpoint to race, so the
+//! pre-0.5.0 Unix gate (nb 7.24.0 auto-checkpoint under Git Bash,
+//! `nb-api:todos/api/9`) is gone with the `nb` dependency.
 
 use nb_api::testing::NbTestEnv;
 use nb_api::{Config, NbClient, NoteTarget};
@@ -27,7 +21,7 @@ fn config_for(env: &NbTestEnv) -> Config {
 
 #[tokio::test]
 async fn replace_note_body_destroys_existing_body() {
-    let env = NbTestEnv::new_nb_wrapper().expect("fixture");
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
     with_isolated_env(&env, false, || async {
         let client = NbClient::new(&config_for(&env)).expect("client");
         let mut tx = client.transaction(None).await.expect("tx");
