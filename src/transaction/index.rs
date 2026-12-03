@@ -671,14 +671,7 @@ fn merge_index_rewrite(
             continue; // grew mid-read; nothing written yet
         }
         #[cfg(feature = "testing")]
-        if let Ok(ms) = std::env::var("NB_API_INDEX_SPLICE_PAUSE_MS")
-            && let Ok(ms) = ms.parse::<u64>()
-        {
-            // Testing only: hold the read-to-splice window open so a
-            // concurrent external O_APPEND deterministically lands inside
-            // it. External writers take no lock, so they are unaffected.
-            std::thread::sleep(Duration::from_millis(ms));
-        }
+        splice_window_gate(abs, 1)?;
         let mut lines = parse_index_lines(&base);
         for edit in mutations {
             match &edit.kind {
@@ -752,14 +745,7 @@ fn merge_index_rewrite(
             continue;
         }
         #[cfg(feature = "testing")]
-        if let Ok(ms) = std::env::var("NB_API_INDEX_SPLICE_PAUSE_MS")
-            && let Ok(ms) = ms.parse::<u64>()
-        {
-            // Testing only: hold the tail-splice window open too, so a
-            // concurrent external O_APPEND deterministically lands inside
-            // it as well as the read-to-prefix window above.
-            std::thread::sleep(Duration::from_millis(ms));
-        }
+        splice_window_gate(abs, 2)?;
         fd.seek(std::io::SeekFrom::Start(prefix_len))
             .map_err(io_err)?;
         fd.write_all(&tail).map_err(io_err)?;
@@ -788,6 +774,52 @@ fn merge_index_rewrite(
     Err(NbError::IndexLockTimeout {
         path: abs.to_string_lossy().into_owned(),
         timeout_ms: contention_timeout.as_millis() as u64,
+    })
+}
+
+/// Testing-only phase handoff for the two splice windows below
+/// (mirrors the `NB_API_INIT_HANDSHAKE_FILE` protocol in
+/// `crate::git`): when `NB_API_INDEX_SPLICE_HANDSHAKE_DIR` names a
+/// directory, gate `n` creates `<dir>/splice-window-<n>` and waits
+/// for the test driver to delete it after landing its concurrent
+/// appends inside the window. Bounded and loud: a stuck driver is a
+/// diagnostic failure, never a hang. Unset (all non-test paths):
+/// zero behavior change.
+#[cfg(feature = "testing")]
+fn splice_window_gate(abs: &Path, n: u8) -> Result<(), NbError> {
+    let Some(dir) = std::env::var_os("NB_API_INDEX_SPLICE_HANDSHAKE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    else {
+        return Ok(());
+    };
+    let window = dir.join(format!("splice-window-{n}"));
+    std::fs::write(&window, b"").map_err(|e| NbError::Io {
+        path: window.clone(),
+        source: e.into(),
+    })?;
+    for _ in 0..3000 {
+        // Only disappearance counts as the ack: any other
+        // metadata error propagates instead of reading as consent.
+        match std::fs::symlink_metadata(&window) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(());
+            },
+            Err(e) => {
+                return Err(NbError::Io {
+                    path: window.clone(),
+                    source: e.into(),
+                });
+            },
+            Ok(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    }
+    Err(NbError::Io {
+        path: abs.to_path_buf(),
+        source: std::io::Error::other(format!(
+            "splice handshake timed out waiting for window-{n} ack"
+        ))
+        .into(),
     })
 }
 

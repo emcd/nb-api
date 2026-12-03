@@ -45,7 +45,7 @@ const ENV_VARS_OF_INTEREST: &[&str] = &[
     // Deterministic external-writer simulation (testing feature only).
     "NB_API_SIMULATE_EXTERNAL_WRITER",
     "NB_API_SIMULATE_EXTERNAL_SAME_PATH",
-    "NB_API_INDEX_SPLICE_PAUSE_MS",
+    "NB_API_INDEX_SPLICE_HANDSHAKE_DIR",
 ];
 
 /// Single source of truth for the routing-var set lives in the
