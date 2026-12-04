@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::NbError;
@@ -60,8 +61,13 @@ fn mangle_stem(title: &str) -> String {
 /// `nb`'s `date` (not UTC). Shells out to `date` so `TZ` handling matches
 /// `nb` exactly; falls back to epoch seconds on failure.
 fn titleless_stem() -> String {
+    // Stdout is piped by `output()`; stdin is nulled so the probe
+    // never touches the host console. NOTE: hygiene only —
+    // general inheritance stays enabled regardless of stdio
+    // configuration (see `git_capture_inner` in `git.rs`).
     if let Ok(out) = std::process::Command::new("date")
         .arg("+%Y%m%d%H%M%S")
+        .stdin(Stdio::null())
         .output()
         && out.status.success()
     {

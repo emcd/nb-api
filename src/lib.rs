@@ -9,6 +9,24 @@
 //! evaluation is opt-in (`ResolutionMode::EvaluateNbrc`, off by
 //! default).
 //!
+//! # Windows host precondition (0.5.0)
+//!
+//! Production child processes (`git` capture/status probes, one
+//! `date` probe with a silent fallback) are spawned with no
+//! inherited stdio of our own: piped or nulled on all three
+//! handles, so they never read or write the host console and
+//! hooks observe EOF. What this does NOT do: these call sites leave general inheritance enabled
+//! (the Rust std default; stdio configuration does not alter it),
+//! so a host inherit-window held open across a library
+//! call can still be adopted by our `git` children. The
+//! enforceable contract is therefore coordinated, not unilateral:
+//! hosts MUST NOT hold inherit-sensitive handles (e.g.
+//! extension-spawn windows that mark handles inheritable) open
+//! across library calls unless those calls are serialized against
+//! the window. Downstream hosts (e.g. MCP servers) may cite this
+//! section as nb-api's guarantee: our own stdio hygiene with handle isolation resting on the
+//! host-side serialization above.
+//!
 //! # Concurrency (0.3.0)
 //!
 //! Notebook-scoped reads and [`Transaction::commit`] are serialized by a

@@ -4,7 +4,7 @@
 //! `nb-mcp-server`'s `paths.rs`) via the published crate.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::error::NbError;
 
@@ -84,6 +84,16 @@ fn git_capture_inner(
 ) -> Result<String, NbError> {
     let mut command = Command::new("git");
     crate::git_env::scrub_git_env_std(&mut command);
+    // No inherited stdio of our own: stdout/stderr are piped by
+    // `output()` below and stdin is nulled, so git never reads or
+    // writes the host console and hooks observe EOF. NOTE: this
+    // does NOT take Windows spawns off the broad-inherit path —
+    // these call sites leave general inheritance enabled
+    // (the Rust std default; stdio configuration does not
+    // alter it) — so a host inherit-window held open across the
+    // call can still be adopted. Hosts must serialize such windows
+    // against library calls per the crate-level precondition.
+    command.stdin(Stdio::null());
     // Preserve fixture git identity / signing overrides after scrub.
     if let Ok(v) = std::env::var("GIT_AUTHOR_NAME") {
         command.env("GIT_AUTHOR_NAME", v);
@@ -188,8 +198,16 @@ pub fn notebook_is_dirty(notebook_root: &Path) -> Result<bool, NbError> {
         return Ok(true);
     }
     // Belt-and-suspenders: unstaged or staged diffs against HEAD.
+    // Exit code only; stdio fully nulled so the child performs no
+    // host-console I/O. NOTE: this is hygiene, not isolation —
+    // general inheritance stays enabled (see the note on
+    // `git_capture_inner`); the host precondition in the crate
+    // docs governs inherit-windows.
     let mut command = Command::new("git");
     crate::git_env::scrub_git_env_std(&mut command);
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::null());
+    command.stderr(Stdio::null());
     command.current_dir(notebook_root);
     command.args(["diff-index", "--quiet", "HEAD", "--"]);
     let status = command.status().map_err(|e| NbError::Io {
@@ -299,8 +317,16 @@ pub fn notebook_commit_all(
         });
     }
     // Detect empty commit: diff --cached --quiet exits 1 when there are staged changes.
+    // Exit code only; stdio fully nulled so the child performs no
+    // host-console I/O. NOTE: this is hygiene, not isolation —
+    // general inheritance stays enabled (see the note on
+    // `git_capture_inner`); the host precondition in the crate
+    // docs governs inherit-windows.
     let mut command = Command::new("git");
     crate::git_env::scrub_git_env_std(&mut command);
+    command.stdin(Stdio::null());
+    command.stdout(Stdio::null());
+    command.stderr(Stdio::null());
     command.current_dir(notebook_root);
     command.args(["diff", "--cached", "--quiet"]);
     let status = command.status().map_err(|e| NbError::Io {
