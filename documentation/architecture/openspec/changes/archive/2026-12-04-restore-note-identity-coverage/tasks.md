@@ -6,4 +6,4 @@
 ## 2. Validation
 
 - [x] 2.1 Run `cargo test --locked --all-features` (default suite), `cargo clippy --all-targets` (default + testing), `cargo fmt --check`, and `openspec validate --all --strict`; record named `note_identity` execution on Linux. (Linux recorded: 22/22 plus hermetic proof.)
-- [ ] 2.2 Record named `note_identity` execution on Windows for the exact tip and attach the run reference to the change.
+- [x] 2.2 Record named `note_identity` execution on Windows for the exact tip and attach the run reference to the change. (Recorded 2026-12-04 at pushed SHA `4c80bfb`, code-identical to master: run 47274260318 fully green attempt-1 — 19 `note_identity::` green by name on Windows, tripwire statically absent.)

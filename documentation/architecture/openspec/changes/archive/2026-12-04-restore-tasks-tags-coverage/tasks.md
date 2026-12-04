@@ -6,4 +6,4 @@
 ## 2. Validation
 
 - [x] 2.1 Run `cargo test --locked --all-features` (default suite), `cargo clippy --all-targets` (default + testing), `cargo fmt --check`, and `openspec validate --all --strict`; record named `tasks_tags` execution on Linux. (Linux recorded: 5/5 plus hermetic proof.)
-- [ ] 2.2 Record named `tasks_tags` execution on Windows for the exact tip and attach the run reference to the change.
+- [x] 2.2 Record named `tasks_tags` execution on Windows for the exact tip and attach the run reference to the change. (Recorded 2026-12-04 at pushed SHA `4c80bfb`, code-identical to master: run 47274260318 fully green attempt-1 — 5 `tasks_tags::` green by name on Windows, tripwire statically absent.)

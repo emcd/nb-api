@@ -14,4 +14,4 @@
 ## 4. Validation
 
 - [x] 4.1 Run `cargo test --locked --all-features` (default suite), `cargo clippy --all-targets` (default + testing), `cargo fmt --check`, and `openspec validate --all --strict`; record named `native_reads_guard` execution on Linux. (Linux recorded: 12/12 plus hermetic proof.)
-- [ ] 4.2 Record named `native_reads_guard` execution on Windows for the exact tip and attach the run reference to the change.
+- [x] 4.2 Record named `native_reads_guard` execution on Windows for the exact tip and attach the run reference to the change. (Recorded 2026-12-04 at pushed SHA `4c80bfb`, code-identical to master: run 47274260318 fully green attempt-1 — 10 `native_reads_guard::` green by name on Windows, tripwire statically absent.)
