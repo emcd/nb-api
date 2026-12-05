@@ -1,0 +1,81 @@
+name: local-suite
+
+# Consumer-owned shared test-suite definition (authored by the consumer,
+# never rendered by the template). Single definition satisfying the
+# release/QA parity rule: both local--tester.yaml (QA) and
+# local--releaser.yaml (release gate) call this workflow instead of
+# duplicating the matrix. Fixed shape on purpose — ubuntu + windows,
+# release profile, --all-features, nb-backed setup — matching every
+# exact-tip qualification to date.
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Deliberate subset: the hermetic suite qualifies on
+        # ubuntu + windows (other platforms ride the shared gates).
+        platform: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.platform }}
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install nb
+        # Shared cross-platform install (Git Bash .cmd launcher on
+        # Windows, symlink on Unix), pinned to the version we develop
+        # against. See .github/actions/setup-nb/action.yaml.
+        id: setup-nb
+        uses: ./.github/actions/setup-nb
+        with:
+          version: '7.24.0'
+
+      - name: Check Formatting
+        if: matrix.platform == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        if: matrix.platform == 'ubuntu-latest'
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Build
+        # Release profile deliberately: this is the qualified QA shape
+        # (template gates cover dev/release builds separately).
+        run: cargo build --release
+        env:
+          NB_API_TEST_NB: ${{ steps.setup-nb.outputs.nb-exec }}
+
+      - name: Test
+        run: cargo test --release --all-features
+        env:
+          NB_API_TEST_NB: ${{ steps.setup-nb.outputs.nb-exec }}
+
+  package:
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Check Out
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify Package
+        run: cargo package --no-verify --list --all-features
+
+      - name: Dry-Run Publish
+        run: cargo publish --dry-run --locked --all-features

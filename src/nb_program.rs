@@ -24,13 +24,13 @@ use std::ffi::OsString;
 /// cmd.exe's default). Used by `nb_candidate_names` on Windows;
 /// compiled on all platforms so the unit tests below can exercise
 /// the parsing anywhere.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)] // Harness-only helpers (see module docs): only the testing-feature's resolver references these, so default-feature builds on every platform would otherwise warn; the lint gates deny warnings.
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
 /// Candidate file names for the `nb` executable within a single PATH
 /// directory, in the order a Windows shell would try them (PATHEXT
 /// order). Unix yields only the bare `nb` shebang script.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)] // Harness-only helpers (see module docs): only the testing-feature's resolver references these, so default-feature builds on every platform would otherwise warn; the lint gates deny warnings.
 pub(crate) fn nb_candidate_names() -> Vec<OsString> {
     #[cfg(windows)]
     {
@@ -48,7 +48,7 @@ pub(crate) fn nb_candidate_names() -> Vec<OsString> {
 /// (e.g. `.COM;.EXE;.BAT;.CMD` → `nb.com`, `nb.exe`, `nb.bat`,
 /// `nb.cmd`). Not cfg-gated so the parsing is unit-testable on any host;
 /// dead-code-allow on Unix where the resolver is absent.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)] // Harness-only helpers (see module docs): only the testing-feature's resolver references these, so default-feature builds on every platform would otherwise warn; the lint gates deny warnings.
 fn pathext_names(pathext: &str) -> Vec<OsString> {
     pathext
         .split(';')

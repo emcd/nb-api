@@ -1,0 +1,31 @@
+name: local-releaser
+
+# Consumer-owned release gates (authored by the consumer, never rendered
+# by the template). Called by the template `custom-release` gate job;
+# publish jobs wait on it alongside the shared release gates. This is
+# the issues/14 fix: the release gate runs the shared suite
+# (local--suite.yaml) — `cargo test --release --all-features` with
+# nb-backed setup on ubuntu + windows — instead of the bare
+# `cargo test --release` that compiled the integration suite out at
+# publish time.
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        description: 'JSON array of {os, cpu, runner, target} platform objects.'
+        required: true
+        type: string
+      cargo-profile:
+        description: 'Cargo profile to gate: dev or release.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+
+  suite:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/local--suite.yaml
