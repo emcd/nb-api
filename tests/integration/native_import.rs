@@ -372,10 +372,61 @@ async fn import_symlink_refused_without_following() {
             .import_note(&link, None, None, None)
             .await
             .expect_err("symlink source must fail");
-        assert!(
-            matches!(err, NbError::ValidationError { .. }),
-            "expected ValidationError, got: {err:?}"
-        );
+        match err {
+            NbError::ValidationError { reason, .. } => assert!(
+                reason.contains("symlinks refused"),
+                "expected symlink-specific refusal, got: {reason:?}"
+            ),
+            other => panic!("expected ValidationError, got: {other:?}"),
+        }
+        assert_eq!(head_of(&env, env.notebook()), before);
+        assert!(status_of(&env, env.notebook()).trim().is_empty());
+    })
+    .await;
+}
+
+/// Symlink sources refuse without following — Windows reparse-point
+/// branch (issues/33). `std::os::windows::fs::symlink_file`
+/// exercises the `FILE_FLAG_OPEN_REPARSE_POINT` + `FileTypeExt`
+/// detection path in the import admission check. No silent skip:
+/// a missing symlink privilege (raw OS 1314) fails loudly with
+/// directions to document the runner limitation instead, so an
+/// exact-tip green run unambiguously means the branch executed;
+/// any other setup failure also fails loudly. The refusal
+/// assertion matches the symlink-specific reason, not any
+/// `ValidationError`, proving which branch refused.
+#[cfg(windows)]
+#[tokio::test]
+async fn import_symlink_refused_without_following_windows() {
+    use std::os::windows::fs::symlink_file;
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
+    let real = write_source(env.working_dir(), "real.md", b"symlink target\n");
+    let link = env.working_dir().join("link.md");
+    if let Err(e) = symlink_file(&real, &link) {
+        if e.raw_os_error() == Some(1314) {
+            panic!(
+                "Windows runner lacks symlink privilege \
+                 (ERROR_PRIVILEGE_NOT_HELD); document the runner \
+                 limitation per issues/33 instead of running this branch"
+            );
+        }
+        panic!("symlink setup failed unexpectedly: {e:?}");
+    }
+    with_isolated_env(&env, false, || async {
+        let before = head_of(&env, env.notebook());
+        let client =
+            NbClient::new(&config_for(&env, None, false)).expect("client");
+        let err = client
+            .import_note(&link, None, None, None)
+            .await
+            .expect_err("symlink source must fail");
+        match err {
+            NbError::ValidationError { reason, .. } => assert!(
+                reason.contains("symlinks refused"),
+                "expected symlink-specific refusal, got: {reason:?}"
+            ),
+            other => panic!("expected ValidationError, got: {other:?}"),
+        }
         assert_eq!(head_of(&env, env.notebook()), before);
         assert!(status_of(&env, env.notebook()).trim().is_empty());
     })
