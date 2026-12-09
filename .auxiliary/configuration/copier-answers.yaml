@@ -8,8 +8,8 @@ cpu_architectures:
 crate_name: nb-api
 crate_shape:
 - library
-description: 'Typed Rust interface to the nb note-taking CLI (subprocess wrapper:
-    escaping, validation, output parsing)'
+description: Typed Rust client for nb notebooks that reads and writes the notebook
+    store directly
 enable_benchmarking: false
 enable_custom_ci: true
 enable_fuzzing: false

@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Direct notebook lifecycle: create, ensure/exists, and path
+  resolution against `NB_DIR` with no `nb` subprocess
+  (Git verification permitted). Reads never create; missing
+  notebooks are terminal `NotFound`.
+- Direct file import: `import_note(&Path, folder, filename,
+  notebook) -> CommitOutcome` reading file bytes directly and
+  committing through the transaction pipeline. File-only v1;
+  URL-shaped sources refuse with no network activity, and the
+  `convert` parameter is removed outright.
+- Windows host precondition (crate rustdoc): production spawns
+  use no inherited stdio, but the runtime still broad-inherits
+  handles, so hosts must serialize inherit-windows around
+  library calls.
+
 ### Removed
 
 - **BREAKING**: the `nb`-backed verbatim `String` surfaces

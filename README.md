@@ -1,7 +1,8 @@
 # nb-api
 
-Typed Rust interface to [nb](https://github.com/xwmx/nb) notebooks,
-implemented natively (no `nb` subprocess in production paths).
+[![Tests Status](https://github.com/emcd/nb-api/actions/workflows/tester.yaml/badge.svg?branch=master&event=push)](https://github.com/emcd/nb-api/actions/workflows/tester.yaml)
+[![Project License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://spdx.org/licenses/Apache-2.0.html)
+Typed Rust client for [nb](https://github.com/xwmx/nb) notebooks that reads and writes the notebook store directly.
 
 ## Purpose
 
@@ -206,6 +207,7 @@ post-write selector derivation for cross-process safety.
 | `notebook` | `Option<String>` | `None` | Default notebook name (overrides Git-derived fallback) |
 | `create_notebook` | `bool` | `true` | Automatically create missing notebooks |
 | `allow_top_level_notes` | `bool` | `false` | Allow notes at notebook root without a folder |
+| `nbrc_mode` | `ResolutionMode` | parse-when-present | How the notebook store is resolved from the environment and `~/.nbrc` (parse the rc when present, never execute; `EvaluateNbrc` opts into real evaluation) |
 | `gate_timeout` | `Duration` | `60s` | Max wait on the process-shared gate queue and the `.index` lock |
 
 ### Notebook Resolution

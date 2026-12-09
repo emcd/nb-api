@@ -1,11 +1,18 @@
-//! Integration tests that exercise `NbClient` end-to-end against a
-//! real `nb` CLI. Each module covers a single regression concern and
-//! uses the `NbTestEnv` fixture from `nb_api::testing` for hermetic
+//! Hermetic integration tests for `NbClient` end-to-end behavior.
+//! Each module covers a single regression concern and uses the
+//! `NbTestEnv` fixture from `nb_api::testing` for hermetic
 //! isolation.
 //!
+//! The default suite spawns no `nb`: fixtures build on
+//! `NbTestEnv::new_hermetic()` (git only), and the dead-`nb`
+//! tripwires prove zero spawn attempts. The seven `oracle_*`
+//! comparisons (plus two `live_nb_*` harness smoke checks) are
+//! `#[ignore]`-gated opt-ins that need a real `nb` — see
+//! `tests/integration/README.md` for the inventory and the
+//! extended-profile command.
+//!
 //! The `qa` workflow installs `nb` (pinned to the `7.24.0` tag)
-//! before running `cargo test`; these tests assume `nb` resolves
-//! on `PATH`.
+//! before running `cargo test` for those opt-in suites.
 
 mod common;
 mod cross_process;

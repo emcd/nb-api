@@ -1,10 +1,11 @@
 [package]
 name = "nb-api"
 version = "0.4.5"
+description = "Typed Rust client for nb notebooks that reads and writes the notebook store directly"
+authors = []
+license = "Apache-2.0"
 edition = "2024"
 rust-version = "1.98"
-description = "Typed Rust interface to the nb note-taking CLI (subprocess wrapper: escaping, validation, output parsing)"
-license = "Apache-2.0"
 repository = "https://github.com/emcd/nb-api"
 homepage = "https://github.com/emcd/nb-api"
 documentation = "https://docs.rs/nb-api"

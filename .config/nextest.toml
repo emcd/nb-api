@@ -1,12 +1,11 @@
 # Nextest profiles for the native cutover's two-suite verification.
 #
-# Default suite (no profile): native assertions. True-`nb` oracle
-# comparisons are `#[ignore]`-gated (`oracle_*` in the integration
-# binary) and skipped here. Fixture hermeticity is still migrating:
-# converted tests build on `NbTestEnv::hermetic()` (zero `nb`
-# spawns including setup); the remaining `NbTestEnv::new()` tests
-# migrate with the restore batches, so "purely native" here means
-# assertions, not yet the whole fixture fleet.
+# Default suite (no profile): native assertions on hermetic fixtures
+# (`NbTestEnv::new_hermetic()`, zero `nb` spawns including setup).
+# True-`nb` oracle comparisons are `#[ignore]`-gated (`oracle_*` in
+# the integration binary) and skipped here, as are the two
+# `live_nb_*` harness smoke checks (explicit opt-in, separate from
+# the oracle set — see tests/integration/README.md).
 #
 # Extended oracle suite: the retained true-`nb` checks. Selection
 # happens on the command line — a profile name alone never
