@@ -17,43 +17,70 @@ env:
 jobs:
 
   initialize:
-    uses: ./.github/workflows/core--initializer.yaml
+    uses: ./.github/workflows/common-initializer.yaml
+    permissions: {}
 
-  test:
+  release-gates:
     needs: [initialize]
+    permissions:
+      contents: read
+    uses: emcd/rust-project-common/.github/workflows/xrepo--tester.yaml@gha-1
+    with:
+      platforms: ${{ needs.initialize.outputs.platforms }}
+      cargo-profile: release
+      has-library: true
+
+  # Consumer-owned release gates live in ./.github/workflows/local--releaser.yaml
+  # (authored by the consumer, never rendered by the template). Publish jobs
+  # wait on it alongside the release gates. Job-level uses: reusable
+  # workflows cannot be invoked from a step.
+  custom-release:
+    needs: [initialize]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/local--releaser.yaml
+    with:
+      platforms: ${{ needs.initialize.outputs.platforms }}
+      cargo-profile: release
+
+  # Local per-platform packaging. Runs unconditionally: custom off or on,
+  # dry runs, and publication-off configurations all still package, because
+  # publishers and binaries must never run on unpackaged gates.
+  package:
+    needs: [initialize, release-gates]
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         platform: ${{ fromJSON(needs.initialize.outputs.platforms) }}
-        exclude: ${{ fromJSON(needs.initialize.outputs.matrix-exclusions) }}
-    runs-on: ${{ matrix.platform }}
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
     steps:
 
       - name: Check Out
         uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          persist-credentials: false
 
-      - name: Check Formatting
-        if: matrix.platform == 'ubuntu-latest'
-        run: cargo fmt --all -- --check
+      - name: Set Up Toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Run Clippy
-        if: matrix.platform == 'ubuntu-latest'
-        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Add Target
+        env:
+          TARGET_TRIPLE: ${{ matrix.platform.target }}
+        run: rustup target add "${TARGET_TRIPLE}"
+        shell: bash
 
-      - name: Build
-        run: cargo build --release
+      - name: Generate Lockfile If Missing
+        run: test -f Cargo.lock || cargo generate-lockfile
+        shell: bash
 
-      - name: Test
-        run: cargo test --release
+      - name: Package
+        run: cargo package --locked --no-verify
 
   publish-crates-io:
     if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/tags/') }}
-    needs: [test]
+    needs: [initialize, release-gates, package, custom-release]
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -65,10 +92,6 @@ jobs:
 
       - name: Set Up Toolchain
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Generate Lockfile If Missing
-        run: test -f Cargo.lock || cargo generate-lockfile
-        shell: bash
 
       - name: Authenticate to crates.io
         uses: rust-lang/crates-io-auth-action@v1.0.6

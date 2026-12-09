@@ -19,118 +19,111 @@ env:
 jobs:
 
   initialize:
-    uses: ./.github/workflows/core--initializer.yaml
+    uses: ./.github/workflows/common-initializer.yaml
+    permissions: {}
 
-  gates:
-    needs: [initialize]
+  gates-dev:
+    needs: [initialize, hygiene]
+    permissions:
+      contents: read
+    uses: emcd/rust-project-common/.github/workflows/xrepo--tester.yaml@gha-1
+    with:
+      platforms: ${{ needs.initialize.outputs.platforms }}
+      cargo-profile: dev
+      has-library: true
+
+  gates-release:
+    needs: [initialize, hygiene]
+    permissions:
+      contents: read
+    uses: emcd/rust-project-common/.github/workflows/xrepo--tester.yaml@gha-1
+    with:
+      platforms: ${{ needs.initialize.outputs.platforms }}
+      cargo-profile: release
+      has-library: true
+
+  # Dedicated file-hygiene runner: the single sanctioned exception to running
+  # no pre-commit in CI. Hook IDs are enumerated explicitly; copiertv keeps
+  # this list identical to the template pre-commit configuration.
+  hygiene:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
 
       - name: Check Out
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-        # fetch-depth 0: the whitespace gate dispatches on commit
-        # ranges and needs full history.
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      # Whitespace gate: dispatch on GitHub Actions event kind
-      # via the sourced `scripts/lib/ci-dispatch.sh` library.
-      # Per cycle-4b verdict C4B-V1-1, the dispatch must cover
-      # the exact range of just-pushed commits (PR base SHA,
-      # push before..sha, empty-tree SHA for initial commit),
-      # never an empty range and never a single-commit subset
-      # of a multi-commit push.
-      - name: Whitespace Gate
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          DISPATCH_BASE: ${{ inputs.base }}
-        run: |
-          set -eu
-          source scripts/lib/ci-dispatch.sh
-          base="$(dispatch_base_sha)"
-          echo "Whitespace gate: ${base}..HEAD (event=${GITHUB_EVENT_NAME})"
-          scripts/check-whitespace.sh "${base}..HEAD"
-
-      - name: Run Shell Integration Tests
-        run: |
-          set -eu
-          bash scripts/tests/check-whitespace-test.sh
-          bash scripts/tests/ci-dispatch-test.sh
-
-      - name: Check Formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-  test:
-    needs: [initialize, gates]
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
-    steps:
-
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install nb
-        # Shared cross-platform install (Git Bash .cmd launcher on
-        # Windows, symlink on Unix), pinned to the version we develop
-        # against. See .github/actions/setup-nb/action.yaml.
-        id: setup-nb
-        uses: ./.github/actions/setup-nb
-        with:
-          version: '7.24.0'
+          persist-credentials: false
 
       - name: Install pre-commit
-        if: matrix.platform == 'ubuntu-latest'
         run: pipx install pre-commit==4.6.2
 
-      - name: Install linecheck
-        if: matrix.platform == 'ubuntu-latest'
-        run: cargo install linecheck --version 1.2.1 --locked
+      - name: Check Large Files
+        run: pre-commit run check-added-large-files --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
 
-      - name: Install nextest
-        if: matrix.platform == 'ubuntu-latest'
-        run: cargo install cargo-nextest --version 0.9.146 --locked
+      - name: Check Filename Case Conflict
+        run: pre-commit run check-case-conflict --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
 
-      - name: Run pre-commit Stage
-        if: matrix.platform == 'ubuntu-latest'
-        run: pre-commit run --hook-stage pre-commit --config .auxiliary/configuration/pre-commit.yaml --all-files --show-diff-on-failure
+      - name: Check Merge Conflict Markers
+        run: pre-commit run check-merge-conflict --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
 
-      - name: Build
-        run: cargo build --release
-        env:
-          NB_API_TEST_NB: ${{ steps.setup-nb.outputs.nb-exec }}
+      - name: Check Dangling Symlinks
+        run: pre-commit run check-symlinks --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
 
-      - name: Test
-        run: cargo test --release --all-features
-        env:
-          NB_API_TEST_NB: ${{ steps.setup-nb.outputs.nb-exec }}
+      - name: Check VCS Permalinks
+        run: pre-commit run check-vcs-permalinks --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
 
-  package:
-    needs: [initialize, gates, test]
+      - name: Check Destroyed Symlinks
+        run: pre-commit run destroyed-symlinks --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
+
+      - name: Check Private Keys
+        run: pre-commit run detect-private-key --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
+
+      - name: Check Mixed Line Endings
+        run: pre-commit run mixed-line-ending --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
+
+      - name: Validate JSON Files
+        run: pre-commit run check-json --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
+
+      - name: Validate TOML Files
+        run: pre-commit run check-toml --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
+
+      - name: Validate YAML Files
+        run: pre-commit run check-yaml --config .auxiliary/configuration/pre-commit.yaml --hook-stage pre-commit --all-files --show-diff-on-failure
+
+      # NOTE (project-owned deviation, see
+      # .auxiliary/configuration/pre-commit.yaml header): the
+      # end-of-file-fixer and trailing-whitespace hooks are
+      # deliberately absent - this repo whitespace policy
+      # forbids them. Do not re-add when syncing the template.
+
+  # Consumer-owned gates live in ./.github/workflows/local--tester.yaml
+  # (authored by the consumer, never rendered by the template). This job
+  # calls it as an independent gate alongside the template gates. Job-level
+  # uses: reusable workflows cannot be invoked from a step.
+  # `base` passes the qa workflow_dispatch override through (empty on
+  # push/PR, where event-kind dispatch applies).
+  custom:
+    needs: [initialize]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/local--tester.yaml
+    with:
+      platforms: ${{ needs.initialize.outputs.platforms }}
+      cargo-profile: dev
+      base: ${{ inputs.base }}
+
+  final-gate:
+    needs: [gates-dev, gates-release, hygiene, custom]
+    if: always()
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
 
-      - name: Check Out
-        uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Verify Package
-        run: cargo package --no-verify --list --all-features
-
-      - name: Dry-Run Publish
-        run: cargo publish --dry-run --locked --all-features
+      - name: Evaluate Gate Results
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 -c 'import json, os, sys; needs = json.loads(os.environ["NEEDS_JSON"]); bad = {k: v.get("result") for k, v in needs.items() if v.get("result") != "success"}; sys.exit("failing gates: %s" % bad if bad else print("all gate jobs succeeded"))'
+        shell: bash

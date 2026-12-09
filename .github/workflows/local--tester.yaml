@@ -1,0 +1,89 @@
+name: local-tester
+
+# Consumer-owned QA gates (authored by the consumer, never rendered by the
+# template). Called by the template `custom` gate job alongside the shared
+# gates. The test matrix itself lives in local--suite.yaml (single shared
+# definition with the release gate); this file adds the QA-only gates:
+# whitespace dispatch and the full pre-commit stage.
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        description: 'JSON array of {os, cpu, runner, target} platform objects.'
+        required: true
+        type: string
+      cargo-profile:
+        description: 'Cargo profile to gate: dev or release.'
+        required: true
+        type: string
+      base:
+        description: 'Base SHA for the whitespace gate (optional; empty on push/PR).'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+
+  whitespace:
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Check Out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+        # fetch-depth 0: the whitespace gate dispatches on commit
+        # ranges and needs full history.
+
+      - name: Whitespace Gate
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DISPATCH_BASE: ${{ inputs.base }}
+        run: |
+          set -eu
+          source scripts/lib/ci-dispatch.sh
+          base="$(dispatch_base_sha)"
+          echo "Whitespace gate: ${base}..HEAD (event=${GITHUB_EVENT_NAME})"
+          scripts/check-whitespace.sh "${base}..HEAD"
+
+      - name: Run Shell Integration Tests
+        run: |
+          set -eu
+          bash scripts/tests/check-whitespace-test.sh
+          bash scripts/tests/ci-dispatch-test.sh
+
+  pre-commit-stage:
+    needs: [whitespace]
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install pre-commit
+        run: pipx install pre-commit==4.6.2
+
+      - name: Install linecheck
+        run: cargo install linecheck --version 1.2.1 --locked
+
+      - name: Install nextest
+        run: cargo install cargo-nextest --version 0.9.146 --locked
+
+      - name: Run pre-commit Stage
+        run: pre-commit run --hook-stage pre-commit --config .auxiliary/configuration/pre-commit.yaml --all-files --show-diff-on-failure
+
+  suite:
+    needs: [whitespace]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/local--suite.yaml

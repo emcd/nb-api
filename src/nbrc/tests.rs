@@ -666,7 +666,14 @@ async fn evaluate_hardening_and_absolute_gate() {
     assert_eq!(got, PathBuf::from(&early_store));
 
     // `umask`/`ulimit` touch host process state and are unregistered.
-    for verb in ["umask 022", "ulimit -n 1024"] {
+    // The `builtin` prefix consults only the registered builtin set
+    // — no PATH fallback — so this proves unregistration
+    // deterministically on every platform. (A bare `umask 022`
+    // would succeed on macOS via the external /usr/bin/umask
+    // without touching host state, since externals run in a child;
+    // that success is benign but makes the bare form a
+    // non-deterministic oracle, so it is not asserted here.)
+    for verb in ["builtin umask 022", "builtin ulimit -n 1024"] {
         let body = format!("NB_DIR={early_store}\n{verb}\n");
         let rc = write_rc(&home, &body);
         resolve_with(

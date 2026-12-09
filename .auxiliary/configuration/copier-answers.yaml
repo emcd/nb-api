@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: 0.8.0
+_commit: 0.11.0
 _src_path: gh:emcd/rust-project-common
 authors: ''
 cpu_architectures:
@@ -11,6 +11,7 @@ crate_shape:
 description: 'Typed Rust interface to the nb note-taking CLI (subprocess wrapper:
     escaping, validation, output parsing)'
 enable_benchmarking: false
+enable_custom_ci: true
 enable_fuzzing: false
 enable_property_tests: false
 enable_publication: false
