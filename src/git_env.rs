@@ -40,7 +40,7 @@ use tokio::process::Command;
 
 /// The routing vars that redirect Git's view of the repository.
 /// The scrub functions remove every `GIT_*`-prefixed var (see
-/// [`scrubbed_parent_env`]), not just this list — this constant
+/// `scrubbed_parent_env`), not just this list — this constant
 /// names the set the harness poisons and asserts on, so poison
 /// coverage and production scrubbing can never silently diverge:
 /// add any future `GIT_*` redirect here and to the poison setup
@@ -177,7 +177,7 @@ fn scrubbed_parent_env() -> Vec<(OsString, OsString)> {
 /// chaining `.args(...)` or `.env(...)`.
 ///
 /// `GIT_*` matching is ASCII case-sensitive on Unix and ASCII
-/// case-insensitive on Windows (see [`is_git_routing_var`]):
+/// case-insensitive on Windows (see `is_git_routing_var`):
 /// Windows env keys are case-insensitive, so mixed-case spellings
 /// redirect there too.
 ///

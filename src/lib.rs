@@ -2,12 +2,14 @@
 //!
 //! Reads and writes resolve against the notebook filesystem plus
 //! `.index` scans under a process-shared gate — no `nb` subprocess
-//! is spawned in production code paths. Git subprocesses (with env
-//! scrubbing) remain. The `nb` CLI is needed only for the retained
-//! true-oracle test harness (its dedicated profile lands with the
-//! cutover's validation section), and `~/.nbrc`
-//! evaluation is opt-in (`ResolutionMode::EvaluateNbrc`, off by
-//! default).
+//! is spawned in production code paths. Production child processes
+//! are `git` (with env scrubbing) plus one `date` probe with a
+//! silent fallback; opt-in `EvaluateNbrc` executes caller-selected
+//! rc code, which may launch commands of its own. The `nb` CLI is
+//! needed only for the retained true-oracle test harness (its
+//! dedicated profile lands with the cutover's validation section),
+//! and `~/.nbrc` evaluation is opt-in (`ResolutionMode::EvaluateNbrc`,
+//! off by default).
 //!
 //! # Windows host precondition (0.5.0)
 //!
@@ -111,7 +113,7 @@ impl Default for Config {
     }
 }
 
-/// Client for invoking nb commands.
+/// Client for notebook operations against the native store.
 #[derive(Clone)]
 pub struct NbClient {
     /// Default notebook to use if not specified per-command.

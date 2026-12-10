@@ -36,7 +36,12 @@ impl NbClient {
 
     /// Begin a collect-then-commit [`Transaction`] for `notebook`.
     ///
-    /// Construction performs no durable I/O and does not acquire the gate.
+    /// Construction performs no note writes and does not acquire
+    /// the gate — but it DOES resolve and ensure the notebook, so
+    /// a missing notebook may be created and initialized here when
+    /// `create_notebook` is set (an explicit persistent effect;
+    /// reads never create). Plan-building operations after this
+    /// point defer all note writes until commit.
     pub async fn transaction(
         &self,
         notebook: Option<&str>,

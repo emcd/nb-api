@@ -130,7 +130,8 @@ post-write selector derivation for cross-process safety.
 
 | Method | Description |
 |--------|-------------|
-| `transaction` | Build a collect-then-commit plan (no I/O until `commit`) |
+| `transaction` | Build a collect-then-commit plan (plan ops defer note writes until `commit`; construction may ensure/create the notebook when `create_notebook` is set) |
+| `create_notebook` | Explicitly create and initialize a notebook |
 | `add_note` | Create a note (one-shot transaction; nb-mangled filename, numeric outcome) |
 | `show_note` | Structured [`ShowNote`] (path, kind, body fragments, fingerprint, source) |
 | `show_note_lines` | Windowed body lines with `b3l1:` anchors and document `eol` (contiguous body only) |
@@ -172,7 +173,7 @@ post-write selector derivation for cross-process safety.
 
 | Type | Description |
 |------|-------------|
-| `NbClient` | Async native notebook client (git subprocesses only; `nb` solely for the true-oracle test harness) |
+| `NbClient` | Async native notebook client (production child processes are `git` plus one `date` probe; `nb` solely for the true-oracle test harness) |
 | `Transaction` | Collect-then-commit plan; drop discards; `commit` validates-all / apply-all / ≤1 Git checkpoint |
 | `CommitOutcome` / `OpOutcome` | Structured commit results |
 | `ShowNote` / `ShowNoteLines` / `SearchNoteLines` | Structured read results |

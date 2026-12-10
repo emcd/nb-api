@@ -61,7 +61,7 @@ pub enum ParseContext {
 ///
 /// `NoteDocument` owns the complete original source as
 /// `Vec<u8>`. The source is byte-identical to the input passed
-/// to [`parse`]. The kind-specific ownership partition is
+/// to [`crate::parse`]. The kind-specific ownership partition is
 /// exposed via accessor methods (e.g., [`NoteDocument::title`],
 /// [`NoteDocument::body`], [`NoteDocument::url`]) and the
 /// [`NoteDocument::tag_token_spans`] view.
@@ -110,7 +110,7 @@ pub(crate) struct BookmarkPartition {
 
 impl NoteDocument {
     /// The original source bytes, byte-identical to the input
-    /// passed to [`parse`].
+    /// passed to [`crate::parse`].
     pub fn source(&self) -> &[u8] {
         &self.source
     }

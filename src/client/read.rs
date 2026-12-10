@@ -44,7 +44,9 @@ impl NbClient {
     }
 
     /// Lists notebook names natively: sorted names of valid
-    /// notebooks under `NB_DIR`, with zero `nb` spawns. Entries
+    /// notebooks under the resolved store (see
+    /// [`crate::Config::nbrc_mode`]; `NB_DIR` seeds the default
+    /// `ParseNbrc` resolution), with zero `nb` spawns. Entries
     /// that fail name validation or the validity probe are
     /// skipped (including symlinked roots, which stay
     /// un-followed); genuine I/O failures still propagate.

@@ -43,6 +43,25 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `text_result` call sites above to a `ListEntry` rendering of your
   own (exact sites and scope/query/filter deltas: see the S3
   `nb-mcp-audit.md` in the cutover change).
+- **BREAKING**: `Config::require_explicit_nb_dir` is removed, with
+  no strict equivalent. Store selection moved to the three-mode
+  `Config::nbrc_mode` policy (`IgnoreNbrc` / `ParseNbrc` /
+  `EvaluateNbrc`) with `NBRC_PATH` override and seeded-`NB_DIR`
+  semantics; note that `IgnoreNbrc` still falls back instead of
+  refusing. See `ResolutionMode` rustdoc for the mode contract.
+- **BREAKING**: `import_note` signature and return change.
+  `source: &str` becomes `source: &Path`, the `convert: bool`
+  parameter is gone (never silently ignored), and the result is
+  now `Result<CommitOutcome, NbError>` instead of
+  `Result<String, NbError>`. Only local UTF-8 regular files are
+  accepted; directories, symlinks, special files, binary content,
+  and URL-shaped sources refuse typed.
+- **BREAKING** (`testing` feature): `NbTestEnv::new` is replaced
+  by the explicit `NbTestEnv::new_hermetic` (git-only setup, no
+  `nb` spawn) and `NbTestEnv::new_nb_wrapper` (true-`nb` oracle
+  and harness smoke only); `NbTestEnvBuilder::build` is replaced
+  by `build_hermetic` and `build_nb_wrapper`. Use `builder()`
+  plus the matching terminal in all cases.
 
 ## [0.4.5] - 2026-11-14
 
@@ -109,8 +128,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [0.4.0] - 2026-09-05
 
-Breaking pre-1.0 release. See `documentation/migration-0.4.0.md` for the
-full migration guide.
+Breaking pre-1.0 release. The 0.4.0 migration guide was removed
+pre-1.0 per the no-accumulation policy; its content is preserved
+at the `v0.4.0` tag
+(`documentation/migration-0.4.0.md` as of that tag).
 
 ### Changed
 

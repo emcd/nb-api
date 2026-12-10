@@ -672,7 +672,7 @@ fn snapshot_link(current: &(dyn std::error::Error + 'static)) -> IoError {
 impl From<IoError> for std::io::Error {
     /// Reverse conversion is **explicitly lossy**.
     ///
-    /// The implementation prefers [`std::io::Error::from_raw_os_error`]
+    /// The implementation prefers `std::io::Error::from_raw_os_error`
     /// when [`IoError::os_error`] is `Some`, which LOSES the
     /// snapshot message and any source chain. Otherwise, it
     /// constructs a new `io::Error::new(kind, message)`, which

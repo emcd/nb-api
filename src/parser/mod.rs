@@ -10,7 +10,7 @@
 //! every input that can be losslessly partitioned into a
 //! [`NoteDocument`], including the frozen W1 and E1-E11
 //! noncanonical forms. The only refusal cases at the parse layer
-//! are [`ParseErrorKind::MissingTitle`] for Todo/Bookmark files
+//! are [`crate::ParseErrorKind::MissingTitle`] for Todo/Bookmark files
 //! with no non-blank line. Notes are permissive on empty source.
 //!
 //! Mandatory-title/URL/state enforcement belongs to a separate
@@ -57,7 +57,7 @@ use document::Partition;
 /// Permissive acceptance: returns `Ok` for every input that can
 /// be losslessly partitioned, including the frozen W1 and
 /// E1-E11 noncanonical forms. The only refusal cases at the
-/// parse layer are [`ParseErrorKind::MissingTitle`] for
+/// parse layer are [`crate::ParseErrorKind::MissingTitle`] for
 /// Todo/Bookmark files with no non-blank line. Notes are
 /// permissive on empty source.
 pub fn parse(

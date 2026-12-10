@@ -365,7 +365,7 @@ impl Transaction {
     /// Composable optimistic-concurrency precondition: evaluated at
     /// commit time, before any materialization, so a mismatch
     /// refuses cleanly with nothing applied. Capture the expected
-    /// revision with [`crate::git::git_rev_parse_in`]
+    /// revision with `crate::git::git_rev_parse_in`
     /// (`&["HEAD"]`) at the moment the plan's assumptions are
     /// taken, and push this op into the same [`Transaction`].
     pub fn assert_revision(&mut self, expected: &str) -> Result<(), NbError> {

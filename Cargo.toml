@@ -15,6 +15,7 @@ categories = ["command-line-utilities", "development-tools"]
 include = [
     "/Cargo.toml",
     "/README.md",
+    "/CHANGELOG.md",
     "/LICENSE",
     "/src/**",
 ]
