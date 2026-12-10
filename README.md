@@ -238,7 +238,7 @@ Pre-1.0 breaking changes ship without compatibility surface. The
 (use the `*_typed` counterparts), `import_note` takes a `&Path`
 with no `convert` parameter (file-only), and
 `Config::disable_git_signing` is removed (library git ops never
-sign). See the `Unreleased` section of
+sign). See the `0.5.0` section of
 [`CHANGELOG.md`](CHANGELOG.md) for the complete list with
 per-call-site migration notes.
 

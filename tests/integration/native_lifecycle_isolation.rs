@@ -14,6 +14,13 @@ use nb_api::{Config, NbClient, NbError};
 #[tokio::test]
 async fn plain_child_inside_ancestor_git_is_refused() {
     use crate::common::{EnvSnapshot, lock_env};
+    // Hold the harness lock for the whole test, including fixture
+    // and ancestor setup: the git spawns below must not interleave
+    // with another test's poisoned process env (zero-tolerance
+    // flake policy; a previous exact-tip red showed `git init`
+    // failing here without a captured stderr).
+    let _guard = lock_env();
+    let _snap = EnvSnapshot::capture(&["NB_DIR", "HOME", "PATH"]);
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let ancestor = tempfile::Builder::new()
         .prefix("nb-ancestor-")
@@ -22,7 +29,12 @@ async fn plain_child_inside_ancestor_git_is_refused() {
     let mut init = std::process::Command::new("git");
     nb_api::scrub_git_env_std(&mut init);
     init.current_dir(ancestor.path()).arg("init");
-    assert!(init.output().expect("git init runs").status.success());
+    let init_out = init.output().expect("git init runs");
+    assert!(
+        init_out.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
     let mut commit = std::process::Command::new("git");
     nb_api::scrub_git_env_std(&mut commit);
     commit.current_dir(ancestor.path()).args([
@@ -49,8 +61,8 @@ async fn plain_child_inside_ancestor_git_is_refused() {
     std::fs::create_dir_all(&store).expect("nb store");
     std::fs::create_dir(store.join("plainchild")).expect("plain child");
 
-    let _guard = lock_env();
-    let _snap = EnvSnapshot::capture(&["NB_DIR", "HOME", "PATH"]);
+    // The harness lock and snapshot from test start are still
+    // held; only point the env at this test's store and home.
     unsafe {
         std::env::set_var("NB_DIR", &store);
         std::env::set_var("HOME", env.home_dir());
@@ -93,6 +105,11 @@ async fn plain_child_inside_ancestor_git_is_refused() {
 #[tokio::test]
 async fn malformed_child_inside_committed_ancestor_is_isolated() {
     use crate::common::{EnvSnapshot, lock_env};
+    // Harness lock held for the whole test including setup (see
+    // the test above): setup git spawns must not interleave with
+    // another test's poisoned process env.
+    let _guard = lock_env();
+    let _snap = EnvSnapshot::capture(&["NB_DIR", "HOME", "PATH"]);
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let ancestor = tempfile::Builder::new()
         .prefix("nb-ancestor-")
@@ -101,7 +118,12 @@ async fn malformed_child_inside_committed_ancestor_is_isolated() {
     let mut init = std::process::Command::new("git");
     nb_api::scrub_git_env_std(&mut init);
     init.current_dir(ancestor.path()).arg("init");
-    assert!(init.output().expect("git init runs").status.success());
+    let init_out = init.output().expect("git init runs");
+    assert!(
+        init_out.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
     let mut commit = std::process::Command::new("git");
     nb_api::scrub_git_env_std(&mut commit);
     commit.current_dir(ancestor.path()).args([
@@ -134,8 +156,8 @@ async fn malformed_child_inside_committed_ancestor_is_isolated() {
     };
     assert!(!ancestor_head.is_empty(), "ancestor HEAD committed");
 
-    let _guard = lock_env();
-    let _snap = EnvSnapshot::capture(&["NB_DIR", "HOME", "PATH"]);
+    // The harness lock and snapshot from test start are still
+    // held; only point the env at this test's store and home.
     let store = ancestor.path().join("nbstore");
     std::fs::create_dir_all(&store).expect("nb store");
     unsafe {
