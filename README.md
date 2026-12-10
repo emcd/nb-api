@@ -230,9 +230,16 @@ constructing `Config`.
 | `testing` | disabled | Exposes the `nb_api::testing` module with `NbTestEnv` and friends; pulls in `tempfile` as a dependency. Use for integration tests of consumers. |
 | `testing-tokio` | disabled | Within `nb_api::testing`, reveals the async helpers `NbTestEnv::configure_tokio` and `NbTestEnv::nb_command_async`. The crate's own tokio usage (in `NbClient`) is unconditional and does not depend on this flag. Pair with `testing` to reach the async helpers. |
 
-## Migrating from 0.3.x
+## Migrating to 0.5.0
 
-See [`documentation/migration-0.4.0.md`](documentation/migration-0.4.0.md) for breaking removals (`ByteString`, per-line terminators, opaque auto-names), the text-first `String` surface with `NonUtf8`, the document-level EOL model, and nb-faithful identity (mangled filenames, `.index` numeric ids).
+Pre-1.0 breaking changes ship without compatibility surface. The
+0.5.0 set: the `nb`-backed verbatim `String` surfaces are removed
+(use the `*_typed` counterparts), `import_note` takes a `&Path`
+with no `convert` parameter (file-only), and
+`Config::disable_git_signing` is removed (library git ops never
+sign). See the `Unreleased` section of
+[`CHANGELOG.md`](CHANGELOG.md) for the complete list with
+per-call-site migration notes.
 
 ## License
 
