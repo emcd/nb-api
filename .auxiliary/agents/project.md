@@ -5,18 +5,26 @@ Structured tracking stays in `nb`.
 
 ## Purpose
 
-Typed Rust interface to the nb note-taking CLI: programmatic client
-wrapping `nb` as a subprocess with argument escaping, notebook
-qualification, output parsing, and error recovery. Consumers:
-`nb-mcp-server`, `nbspec`, and any Rust application driving `nb`.
+Typed Rust client for nb notebooks: reads and writes run directly
+against the notebook store, with no `nb` subprocess in production
+paths. Consumers: `nb-mcp-server`, `nbspec`, and any Rust
+application driving `nb`.
 
 ## Tech Stack
 
-Rust (2024 edition), tokio, `nb` CLI subprocess. Text-first wire
-surface; BLAKE3 fingerprints; `.index` numeric identity.
+Rust (2024 edition), tokio, git subprocesses (plus one date
+probe). Text-first wire surface; BLAKE3 fingerprints; `.index`
+numeric identity.
 
 ## Notes
 
+- Guiding principle: full compatibility and interoperability with
+  `nb` without invoking `nb`. Match `nb` functionality (formats,
+  conversions, behaviors) natively where proportionate; exec of
+  external programs when available — guarded on availability, as
+  `nb` itself does — is an acceptable mechanism where native
+  support is disproportionate. Never shell out to `nb` itself.
+  (Operator direction 2026-12-14.)
 - Pre-1.0 breaking changes ship without compatibility surface:
   no phased cutovers, no opt-in/opt-out flags, no legacy
   implementation retained alongside its replacement. Consumers of a
