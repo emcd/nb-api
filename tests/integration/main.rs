@@ -6,7 +6,7 @@
 //! The default suite spawns no `nb`: fixtures build on
 //! `NbTestEnv::new_hermetic()` (git only), and the dead-`nb`
 //! tripwires prove zero spawn attempts. The seven `oracle_*`
-//! comparisons (plus two `live_nb_*` harness smoke checks) are
+//! comparisons (plus three `live_nb_*` harness smoke checks) are
 //! `#[ignore]`-gated opt-ins that need a real `nb` — see
 //! `tests/integration/README.md` for the inventory and the
 //! extended-profile command.

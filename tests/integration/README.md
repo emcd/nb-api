@@ -202,12 +202,15 @@ now describe the native pipeline.
   `oracle_pairs_for_unreadable_files` carry `#[cfg(unix)]`
   (symlink/permission-bit bodies); the other five compile on all
   platforms and are selected out by the `oracle_` filter.
-- Live-`nb` harness smoke (2 `#[ignore]`-gated `live_nb_*`
+- Live-`nb` harness smoke (3 `#[ignore]`-gated `live_nb_*`
   tests, Unix-only): `async_helpers::
   live_nb_command_async_spawns_with_fixture_env` (real `nb`
-  spawn via the harness) and `common::
+  spawn via the harness), `common::
   live_nb_env_new_survives_poisoned_process_path` (Unix-PATH
-  poison model plus real-`nb` init). Explicit opt-in, separate
+  poison model plus real-`nb` init), and
+  `git_env_scrub::live_nb_env_new_ignores_decoy_git_dir`
+  (decoy-`GIT_*` poison from exec in an isolated child process
+  plus real-`nb` fixture init). Explicit opt-in, separate
   from the oracle set — the default suite proves hermetic with
   no real `nb` available:
   `cargo nextest run --locked --all-features --run-ignored all

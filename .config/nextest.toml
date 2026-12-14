@@ -3,7 +3,7 @@
 # Default suite (no profile): native assertions on hermetic fixtures
 # (`NbTestEnv::new_hermetic()`, zero `nb` spawns including setup).
 # True-`nb` oracle comparisons are `#[ignore]`-gated (`oracle_*` in
-# the integration binary) and skipped here, as are the two
+# the integration binary) and skipped here, as are the three
 # `live_nb_*` harness smoke checks (explicit opt-in, separate from
 # the oracle set — see tests/integration/README.md).
 #
