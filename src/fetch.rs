@@ -362,6 +362,31 @@ pub(super) fn derive_filename(effective_url: &str) -> Option<String> {
     percent_decode(segment)
 }
 
+/// Whether a body-read `io` error is a timeout in substance.
+/// ureq surfaces its own timeouts through `Error::into_io`,
+/// which wraps non-io errors as `io::Error::other(ureq::Error)`
+/// (kind `Other`, typed inner retained) — classify that cause
+/// directly instead of relabeling by deadline proximity. Plain
+/// socket timeouts keep their kind. No raw-OS-code fallback:
+/// code meanings collide across platforms (e.g. 110 is
+/// `ERROR_OPEN_FAILED` on Windows, not a timeout), and no second
+/// timeout shape has been observed in locked-ureq behavior.
+fn is_timeout_error(error: &std::io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ) {
+        return true;
+    }
+    if let Some(inner) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+    {
+        return matches!(inner, ureq::Error::Timeout(_));
+    }
+    false
+}
+
 fn categorize_call_error(error: &ureq::Error) -> String {
     match error {
         ureq::Error::Timeout(_) => CAT_TIMEOUT.to_string(),
@@ -487,12 +512,8 @@ pub(super) fn fetch_blocking<R: Resolver>(
                         bytes.extend_from_slice(&chunk[..n]);
                     },
                     Err(error) => {
-                        let timed_out = Instant::now() >= deadline
-                            || matches!(
-                                error.kind(),
-                                std::io::ErrorKind::TimedOut
-                                    | std::io::ErrorKind::WouldBlock
-                            );
+                        let timed_out = is_timeout_error(&error)
+                            || Instant::now() >= deadline;
                         return Err(fetch_failed(
                             &current,
                             if timed_out { CAT_TIMEOUT } else { CAT_READ },

@@ -682,3 +682,63 @@ async fn caller_timeout_reports_active_hop_after_cross_authority_redirect() {
         other => panic!("expected active-hop timeout, got {other:?}"),
     }
 }
+
+#[test]
+fn timeout_classifier_reads_wrapped_ureq_cause() {
+    // ureq Error::into_io shape: io::Error::other(ureq::Error)
+    // with kind Other and the typed inner retained.
+    let wrapped_timeout =
+        std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::Global));
+    assert!(is_timeout_error(&wrapped_timeout));
+    let wrapped_dns = std::io::Error::other(ureq::Error::HostNotFound);
+    assert!(!is_timeout_error(&wrapped_dns));
+    // Plain retained socket-timeout kind.
+    let plain =
+        std::io::Error::new(std::io::ErrorKind::TimedOut, "socket timeout");
+    assert!(is_timeout_error(&plain));
+    // Genuine EOF is not a timeout.
+    let eof = std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        "peer disconnected",
+    );
+    assert!(!is_timeout_error(&eof));
+}
+
+#[test]
+fn genuine_early_read_failure_is_not_a_timeout() {
+    // Server sends a partial body then closes well before the
+    // deadline: the failure must keep the read-failed
+    // category (no deadline-proximity relabeling).
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let partial: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial";
+            let _ = stream.write_all(partial);
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    let limits = FetchLimits {
+        timeout: Duration::from_secs(5),
+        max_body: 1024,
+        ..tiny_limits()
+    };
+    let started = Instant::now();
+    let failed =
+        run_fetch(&format!("http://127.0.0.1:{port}/item.md"), &limits);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "genuine failure must surface pre-deadline: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        matches!(
+            failed,
+            Err(NbError::FetchFailed { ref reason, .. }) if reason == CAT_READ
+        ),
+        "got {failed:?}"
+    );
+}
