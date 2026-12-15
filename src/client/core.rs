@@ -32,6 +32,9 @@ impl NbClient {
             allow_top_level_notes: config.allow_top_level_notes,
             gate_timeout: config.gate_timeout,
             disable_commit_signatures: config.disable_commit_signatures,
+            access_network: config.access_network,
+            #[cfg(test)]
+            store_root_override: None,
         })
     }
 
@@ -203,6 +206,10 @@ impl NbClient {
     /// ensure/create/existence check in an operation must derive
     /// from this root (via the `_at` variants), never re-resolve.
     pub(super) async fn resolve_store_root(&self) -> Result<PathBuf, NbError> {
+        #[cfg(test)]
+        if let Some(root) = &self.store_root_override {
+            return Ok(root.clone());
+        }
         notebook_root_dir(self.nbrc_mode).await
     }
 

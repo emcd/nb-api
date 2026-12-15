@@ -657,7 +657,8 @@ impl NbClient {
     /// regular files are admitted (directories, symlinks, and
     /// special files refused); non-UTF-8 sources are refused
     /// typed; URL shapes (`://`) are refused with no network
-    /// activity.
+    /// activity (see [`Self::import_url`] for the opt-in URL
+    /// path).
     ///
     /// Notebook-independent admission (source shape/type/read,
     /// destination validity) runs before any notebook creation.
@@ -685,25 +686,7 @@ impl NbClient {
                 location: None,
             });
         }
-        self.require_folder_for_new_note(folder)?;
-        validate_folder_option(folder)?;
-        // Raw destination inputs are checked before
-        // normalization mangles anything: a traversal attempt
-        // must refuse, not normalize into a safe-looking
-        // sibling. Mangling stays cosmetic
-        // (case/punctuation), never a security boundary. The
-        // folder `..` case is still caught post-join by
-        // `validate_create_path`; absolute and backslash forms
-        // would normalize away, so they refuse here.
-        if let Some(f) = folder
-            && (f.starts_with('/') || f.contains('\\') || f.contains('\0'))
-        {
-            return Err(NbError::ValidationError {
-                reason: "import folder must be notebook-relative (absolute paths and backslashes refused)"
-                    .to_string(),
-                location: None,
-            });
-        }
+        self.validate_import_folder(folder)?;
         let raw_name = match filename {
             Some(name) => name.to_string(),
             None => source
@@ -712,64 +695,7 @@ impl NbClient {
                 .unwrap_or("")
                 .to_string(),
         };
-        if raw_name.trim().is_empty() {
-            return Err(NbError::ValidationError {
-                reason: "import destination must include a filename".into(),
-                location: None,
-            });
-        }
-        // The override is a filename, not a path: separators
-        // would either escape or silently mangle (e.g.
-        // `../../evil.md` mangles to `evil.md`), so they refuse
-        // up front. Cosmetic normalization stays in
-        // `filename_for_import`.
-        if raw_name.contains('/')
-            || raw_name.contains('\\')
-            || raw_name.contains('\0')
-            || raw_name == "."
-            || raw_name == ".."
-        {
-            return Err(NbError::ValidationError {
-                reason: "import filename must be a plain filename without separators or dot segments"
-                    .to_string(),
-                location: None,
-            });
-        }
-        let mangled = transaction::filename_for_import(&raw_name);
-        // A punctuation-only name can mangle to empty, which
-        // would silently turn the folder into the basename.
-        // Check the mangled standalone name before joining.
-        if mangled.is_empty() {
-            return Err(NbError::ValidationError {
-                reason: "import filename mangled to empty (punctuation-only names refused)"
-                    .to_string(),
-                location: None,
-            });
-        }
-        let dest = transaction::join_folder_file(folder, &mangled);
-        // Destination validity is notebook-independent: check it
-        // before creation so an invalid destination creates
-        // nothing.
-        let dest = transaction::validate_create_path(&dest, true)?;
-        // Windows-invalid names refuse pre-create on every
-        // platform: a `con.md` or `a:b` folder committed on
-        // Linux breaks Windows checkouts. Mangling neutralizes
-        // reserved characters in stems, but preserved
-        // extensions keep their exact bytes and folders are
-        // never mangled — so every final destination segment is
-        // checked here, after structural validation.
-        for segment in dest.split('/') {
-            if let Some(reason) =
-                transaction::windows_portability_refusal(segment)
-            {
-                return Err(NbError::ValidationError {
-                    reason: format!(
-                        "import destination `{segment}` is Windows-invalid ({reason})"
-                    ),
-                    location: None,
-                });
-            }
-        }
+        let dest = self.import_dest(folder, &raw_name)?;
         // Admission is bound to the opened file, not to a path
         // that is re-opened later: the file is opened no-follow
         // and nonblocking, and the OPENED handle's type is what
@@ -887,10 +813,6 @@ impl NbClient {
                         .to_string(),
                 location: None,
             })?;
-        // Creation is allowed from here: an explicit persistent
-        // effect that survives a refused post-create import.
-        let mut tx = self.transaction(notebook).await?;
-        tx.add_note(&dest, None, &content, &[])?;
-        tx.commit().await
+        self.commit_imported_content(content, dest, notebook).await
     }
 }

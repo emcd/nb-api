@@ -39,6 +39,7 @@ mod task_entry_listing;
 mod tasks_tags;
 mod transaction;
 mod transaction_pinning;
+mod url_import;
 
 #[cfg(feature = "testing-tokio")]
 #[path = "async_helpers.rs"]

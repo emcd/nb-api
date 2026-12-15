@@ -35,3 +35,18 @@ fn command_failed_renders_missing_exit_code_unknown() {
     );
     assert!(!text.contains("None"), "no Option Debug leak: {text:?}");
 }
+
+#[test]
+fn fetch_failed_display_and_serde_round_trip() {
+    let err = NbError::FetchFailed {
+        url: "https://example.com:8443".to_string(),
+        reason: "timeout".to_string(),
+    };
+    let text = err.to_string();
+    assert!(text.contains("https://example.com:8443"), "{text:?}");
+    assert!(text.contains("timeout"), "{text:?}");
+    let json = serde_json::to_string(&err).unwrap();
+    assert!(json.contains("\"fetch_failed\""), "{json}");
+    let back: NbError = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, err);
+}

@@ -120,15 +120,16 @@ exactly the cap admits). `Content-Encoding` decoding, if any, is
 ureq's; the cap binds the decoded bytes the admission pipeline
 sees, so compression cannot smuggle an over-cap body in memory.
 
-Deadline accounting: the worker fixes one overall deadline
-(start + 30s) covering every hop's lookup, connect, TLS,
-redirects, and body read. Each hop's `timeout_global` and phase
-timeouts are the remaining budget, and the deadline is re-checked
-between hops, so slow chains cannot stack per-hop budgets into a
-longer total. Admission happens in the async caller only after a
-successful join: if the caller is cancelled, the worker may run
-out its remaining bounded budget, but its result is discarded and
-no admission or commit can proceed from it.
+Deadline accounting: the async caller fixes one absolute
+deadline before submitting to the blocking pool, so queueing
+counts against the budget. It is enforced at the caller (the
+join is raced against the deadline and a post-deadline handoff
+is discarded as a timeout, never admitted), in the worker
+(per-hop remaining budgets, rechecked between hops so slow
+chains cannot stack allowances), and at the resolver boundary
+(`DeadlineResolver` wraps the lookup operation and discards any
+result — success included — that arrives after the deadline,
+before any connection is attempted).
 
 Bounded wait is not lookup cancellation: most platforms have no
 async hostname lookup, so ureq performs the OS lookup on a side
@@ -218,14 +219,20 @@ mid-read and a slow multi-hop chain each return `FetchFailed`
 within the injected overall budget. Lookup/connect phases are
 pinned deterministically, never via unroutable addresses (ambient
 routing makes those non-hermetic and possibly immediate): a
-test-only injected `Resolver` (ureq's pluggable resolver trait)
-records that lookup was entered and then blocks until released —
-with a small injected budget the call must return typed timeout
-while the lookup is still blocked (bounded wait proven; the test
-then releases the resolver), with no mutation. The connect/TLS
+test-only injected `Resolver` with no timeout logic of its own
+blocks until released and then returns a successful loopback
+resolution underneath the shared production `DeadlineResolver`
+boundary — with a small injected budget the caller must return
+typed timeout while the lookup is still blocked (bounded wait
+proven), and after release the late success must be discarded
+with zero connections observed. Queueing is pinned with a
+single-threaded blocking pool occupied by a gate task: the
+queued fetch must time out at the caller with the resolver
+never entered. The connect/TLS
 phase is pinned with an HTTPS URL to a silent loopback listener
-(accepts TCP, never speaks): the handshake stalls and must fail
-typed within the injected budget. No test waits on real DNS or
+(observes the client handshake bytes, never speaks): the
+handshake stalls and must fail typed `timeout` within the
+injected budget. No test waits on real DNS or
 ambient routes.
 
 ## Risks / Trade-offs

@@ -39,6 +39,7 @@
 
 mod client;
 mod error;
+mod fetch;
 pub mod fingerprint;
 mod gate;
 mod git;
@@ -80,6 +81,8 @@ pub use types::{
 };
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Configuration for constructing an [`NbClient`].
@@ -117,6 +120,20 @@ pub struct Config {
     /// their agent/pinentry setup; an unattended prompt surface is
     /// a deployment misconfiguration, not library behavior.
     pub disable_commit_signatures: bool,
+    /// Allow URL import to perform network fetches (default:
+    /// `false` — zero network activity).
+    ///
+    /// `NbClient::import_url` refuses before any DNS, connection,
+    /// or TLS activity unless this is `true`. This API is for
+    /// trusted URL sources: an initial URL check does not
+    /// authorize server-generated redirects, and consumers SHALL
+    /// NOT expose URL import to untrusted URL selection unless
+    /// they independently enforce destination policy for every
+    /// actual connection (including redirects and DNS resolution)
+    /// outside this API. Fetches are bounded (redirect cap,
+    /// overall deadline, decoded-body cap) and diagnostics are
+    /// sanitized (`NbError::FetchFailed` projections only).
+    pub access_network: bool,
 }
 
 impl Default for Config {
@@ -128,6 +145,7 @@ impl Default for Config {
             nbrc_mode: ResolutionMode::default(),
             gate_timeout: gate::DEFAULT_GATE_TIMEOUT,
             disable_commit_signatures: true,
+            access_network: false,
         }
     }
 }
@@ -148,6 +166,14 @@ pub struct NbClient {
     gate_timeout: Duration,
     /// Suppress signing on automated commits (from `Config`).
     disable_commit_signatures: bool,
+    /// Allow URL import fetches (from `Config`).
+    access_network: bool,
+    /// Test-only store-root override: when set (unit tests only),
+    /// store resolution returns it verbatim instead of consulting
+    /// process environment/`~/.nbrc`, so threaded `cargo test`
+    /// runs never mutate process-global env to aim a client.
+    #[cfg(test)]
+    store_root_override: Option<PathBuf>,
 }
 
 /// Matching mode for `nb search` query terms.

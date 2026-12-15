@@ -25,6 +25,10 @@ serde_json = "1.0"
 proptest = "1.4"
 # Exact-hash pins for TaskEntry snapshot fingerprints.
 blake3 = "1.5"
+# Fetch-layer test fixtures: gzip bodies and a loopback TLS peer.
+flate2 = "1"
+rcgen = "0.14"
+rustls = "0.23"
 
 # Collapse-support probe in cross-process tests (Linux only).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -150,6 +154,9 @@ serde_json = "1.0"
 
 # Cryptographic hashing (Fingerprint scheme, BLAKE3-256)
 blake3 = "1.5"
+
+# HTTP client for opt-in URL import only (access_network, default off).
+ureq = { version = "3", features = ["rustls"] }
 
 # JSON Schema generation (optional, for MCP tool schemas)
 schemars = { version = "1.0", optional = true }

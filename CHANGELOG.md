@@ -9,6 +9,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- Opt-in URL import: `Config.access_network` (default `false`)
+  and `NbClient::import_url`. When opted in, `http`/`https` URLs
+  are fetched with bounded redirects (5), one overall 30-second
+  deadline, and a 10 MiB decoded-body cap, then admitted through
+  the identical pipeline as file import. This API is for trusted
+  URL sources: an initial URL check does not authorize
+  server-generated redirects, and consumers must not expose it to
+  untrusted URL selection without enforcing destination policy
+  per actual connection outside the API. Fetch failures return
+  sanitized `FetchFailed` diagnostics (host projection plus fixed
+  category; no URL tokens or raw client errors). Adds the `ureq`
+  HTTP client (rustls) dependency.
+
+#### Breaking-change audit (pre-1.0)
+
+- `Config` gains `access_network`; exhaustive `Config { .. }`
+  literals downstream must add it or use `..Default::default()`
+  (default preserves zero-network behavior).
+- `NbError` gains the `FetchFailed` variant; exhaustive
+  downstream matches must add an arm.
+
 - `Config.disable_commit_signatures` (default `true`): `true`
   keeps today's behavior — every automated commit (notebook
   initialization and checkpoint commits) passes `--no-gpg-sign`.

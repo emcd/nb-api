@@ -148,6 +148,20 @@ pub enum NbError {
         location: Option<std::ops::Range<usize>>,
     },
 
+    /// A URL import fetch failed (transport, HTTP status,
+    /// redirect policy, timeout, or decoded-body size cap).
+    /// Diagnostics are sanitized projections, never echoes:
+    /// `url` carries only `scheme://host[:port]` and `reason` a
+    /// fixed category string — no userinfo, path/query/fragment
+    /// tokens, header values, or raw client error text.
+    FetchFailed {
+        /// Sanitized `scheme://host[:port]` projection of the
+        /// failing hop's URL.
+        url: String,
+        /// Fixed sanitized failure category.
+        reason: String,
+    },
+
     /// Format-dispatch refusal (R3 revision).
     ///
     /// `parse(bytes, FromPath(path))` returned this error because
@@ -341,6 +355,9 @@ impl std::fmt::Display for NbError {
                 location: _,
             } => {
                 write!(f, "validation error: {reason:?}")
+            },
+            Self::FetchFailed { url, reason } => {
+                write!(f, "fetch failed ({url}): {reason}")
             },
             Self::UnsupportedDocumentFormat {
                 extension,
