@@ -17,6 +17,9 @@ pub struct Transaction {
     pub(super) notebook_path: std::path::PathBuf,
     pub(super) plan: Vec<PlanOp>,
     pub(super) gate_timeout: Duration,
+    /// Suppress commit signing at the checkpoint commit (from the
+    /// client's `Config`).
+    pub(super) disable_commit_signatures: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -98,12 +101,14 @@ impl Transaction {
         notebook: String,
         notebook_path: std::path::PathBuf,
         gate_timeout: Duration,
+        disable_commit_signatures: bool,
     ) -> Self {
         Self {
             notebook,
             notebook_path,
             plan: Vec::new(),
             gate_timeout,
+            disable_commit_signatures,
         }
     }
 

@@ -116,7 +116,13 @@ impl NbClient {
     ) -> Result<PathBuf, NbError> {
         let name = self.resolve_notebook_name(notebook)?;
         let root = self.resolve_store_root().await?;
-        create_notebook_dir_at(&root, &name, CreateMode::Exact).await
+        create_notebook_dir_at(
+            &root,
+            &name,
+            CreateMode::Exact,
+            self.disable_commit_signatures,
+        )
+        .await
     }
 
     /// Shows a note as a structured [`ShowNote`] (gate-held).

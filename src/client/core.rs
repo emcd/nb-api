@@ -31,6 +31,7 @@ impl NbClient {
             nbrc_mode: config.nbrc_mode,
             allow_top_level_notes: config.allow_top_level_notes,
             gate_timeout: config.gate_timeout,
+            disable_commit_signatures: config.disable_commit_signatures,
         })
     }
 
@@ -52,7 +53,12 @@ impl NbClient {
         // root is pinned in the transaction: commit must not
         // re-resolve.
         let root = self.ensure_notebook(&notebook).await?;
-        Ok(Transaction::new(notebook, root, self.gate_timeout))
+        Ok(Transaction::new(
+            notebook,
+            root,
+            self.gate_timeout,
+            self.disable_commit_signatures,
+        ))
     }
 
     /// Begin a [`Transaction`] against an already-ensured notebook
@@ -69,6 +75,7 @@ impl NbClient {
             notebook.to_string(),
             notebook_path,
             self.gate_timeout,
+            self.disable_commit_signatures,
         )
     }
 
@@ -204,7 +211,13 @@ impl NbClient {
         notebook: &str,
     ) -> Result<PathBuf, NbError> {
         let root = self.resolve_store_root().await?;
-        ensure_notebook_dir_at(&root, notebook, self.create_notebook).await
+        ensure_notebook_dir_at(
+            &root,
+            notebook,
+            self.create_notebook,
+            self.disable_commit_signatures,
+        )
+        .await
     }
 
     /// Ensures the notebook exists without creating it; a missing

@@ -99,6 +99,24 @@ pub struct Config {
     pub nbrc_mode: ResolutionMode,
     /// Maximum time to wait on the process-shared gate queue.
     pub gate_timeout: Duration,
+    /// Suppress commit signing on every automated commit
+    /// (default: `true`).
+    ///
+    /// `true` passes `--no-gpg-sign` to git for notebook
+    /// initialization and checkpoint commits, overriding any user
+    /// signing configuration — the historical behavior. `false`
+    /// omits the flag entirely and defers to the untouched user git
+    /// configuration (`commit.gpgsign`, signing key, agent): git
+    /// may then sign or not, per that configuration. The library
+    /// never signs anything itself, selects no keys, and manages
+    /// no agent.
+    ///
+    /// With `false`, git may invoke the configured signer or agent
+    /// from inside library subprocesses. Server or daemon
+    /// deployments pairing `false` with `commit.gpgsign=true` own
+    /// their agent/pinentry setup; an unattended prompt surface is
+    /// a deployment misconfiguration, not library behavior.
+    pub disable_commit_signatures: bool,
 }
 
 impl Default for Config {
@@ -109,6 +127,7 @@ impl Default for Config {
             allow_top_level_notes: false,
             nbrc_mode: ResolutionMode::default(),
             gate_timeout: gate::DEFAULT_GATE_TIMEOUT,
+            disable_commit_signatures: true,
         }
     }
 }
@@ -127,6 +146,8 @@ pub struct NbClient {
     allow_top_level_notes: bool,
     /// Gate queue timeout.
     gate_timeout: Duration,
+    /// Suppress signing on automated commits (from `Config`).
+    disable_commit_signatures: bool,
 }
 
 /// Matching mode for `nb search` query terms.

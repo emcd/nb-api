@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `Config.disable_commit_signatures` (default `true`): `true`
+  keeps today's behavior — every automated commit (notebook
+  initialization and checkpoint commits) passes `--no-gpg-sign`.
+  `false` omits the flag and defers to the untouched user git
+  configuration, so git signs exactly when the user's setup says
+  so; the library itself never signs or manages keys/agents.
+  With `false`, git may invoke the configured signer/agent inside
+  library subprocesses — server deployments pairing `false` with
+  `commit.gpgsign=true` own their agent/pinentry setup.
+
+#### Breaking-change audit (pre-1.0)
+
+- `Config` gains a field. Downstream exhaustive `Config { .. }`
+  literals must add `disable_commit_signatures` or use
+  `..Default::default()`; the default preserves prior behavior
+  byte-identically (same git argv), so `..Default::default()`
+  adopters see no behavior change. The frozen 0.5.0 audit's
+  reference to the removed `disable_git_signing` field is
+  historical and unchanged.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

@@ -296,6 +296,7 @@ pub fn notebook_commit_all(
     notebook_root: &Path,
     message: &str,
     force_paths: &[String],
+    disable_commit_signatures: bool,
 ) -> Result<bool, NbError> {
     git_capture(notebook_root, &["add".into(), "-A".into()])?;
     for rel in force_paths {
@@ -337,15 +338,12 @@ pub fn notebook_commit_all(
     match status.code() {
         Some(0) => Ok(false),
         Some(1) => {
-            git_capture(
-                notebook_root,
-                &[
-                    "commit".into(),
-                    "-m".into(),
-                    message.to_string(),
-                    "--no-gpg-sign".into(),
-                ],
-            )?;
+            let mut args: Vec<String> =
+                vec!["commit".into(), "-m".into(), message.to_string()];
+            if disable_commit_signatures {
+                args.push("--no-gpg-sign".into());
+            }
+            git_capture(notebook_root, &args)?;
             Ok(true)
         },
         _ => Err(NbError::CommandFailed {
@@ -416,7 +414,10 @@ fn await_init_ack(root: &Path) -> Result<(), NbError> {
 /// `.index` file itself is staged, never a directory sweep, so
 /// late-arriving foreign files are not collected. Returns the
 /// initial commit hash for ownership checks.
-pub fn notebook_init_empty(root: &Path) -> Result<String, NbError> {
+pub fn notebook_init_empty(
+    root: &Path,
+    disable_commit_signatures: bool,
+) -> Result<String, NbError> {
     git_capture(root, &["init".into()])?;
     std::fs::write(root.join(".index"), b"").map_err(|e| NbError::Io {
         path: root.join(".index"),
@@ -440,17 +441,16 @@ pub fn notebook_init_empty(root: &Path) -> Result<String, NbError> {
                 .into(),
         });
     }
-    // Unsigned like every other automated commit (see
-    // `notebook_commit_all`): initialization never requests signing.
-    git_capture(
-        root,
-        &[
-            "commit".into(),
-            "--no-gpg-sign".into(),
-            "-m".into(),
-            "[nb] Initialize".into(),
-        ],
-    )?;
+    // Signing follows the client's suppression control (see
+    // `notebook_commit_all`): suppressed by default, deferred to
+    // user git configuration when opted out.
+    let mut args: Vec<String> = vec!["commit".into()];
+    if disable_commit_signatures {
+        args.push("--no-gpg-sign".into());
+    }
+    args.push("-m".into());
+    args.push("[nb] Initialize".into());
+    git_capture(root, &args)?;
     Ok(git_capture(root, &["rev-parse".into(), "HEAD".into()])?
         .trim()
         .to_string())

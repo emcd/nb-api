@@ -243,6 +243,7 @@ impl Transaction {
                 &notebook_root,
                 &format!("nb-api transaction ({} ops)", self.plan.len()),
                 &force_paths,
+                self.disable_commit_signatures,
             )?;
             Ok::<_, NbError>((created, placements))
         }
@@ -629,10 +630,14 @@ fn simulate_external_writer(notebook_root: &Path) -> Result<(), NbError> {
         source: e.into(),
     })?;
     drop(f);
+    // The simulated writer mimics `nb add`'s own checkpoint, which
+    // is unsigned in this harness; suppression stays on regardless
+    // of the client's signing control.
     git::notebook_commit_all(
         notebook_root,
         "external writer",
         &[rel, index_rel_for_folder(&folder)],
+        true,
     )?;
     Ok(())
 }

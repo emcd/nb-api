@@ -424,6 +424,7 @@ pub(super) async fn ensure_notebook_dir_at(
     root: &Path,
     notebook: &str,
     allow_create: bool,
+    disable_commit_signatures: bool,
 ) -> Result<PathBuf, NbError> {
     match probe_notebook_dir(root, notebook)? {
         Probe::Ready(path) => Ok(path),
@@ -437,7 +438,13 @@ pub(super) async fn ensure_notebook_dir_at(
                     location: None,
                 });
             }
-            create_notebook_dir_at(root, notebook, CreateMode::Ensure).await
+            create_notebook_dir_at(
+                root,
+                notebook,
+                CreateMode::Ensure,
+                disable_commit_signatures,
+            )
+            .await
         },
         Probe::Pending | Probe::NotANotebook => {
             match await_ready(root, notebook).await? {
@@ -451,8 +458,13 @@ pub(super) async fn ensure_notebook_dir_at(
                             location: None,
                         });
                     }
-                    create_notebook_dir_at(root, notebook, CreateMode::Ensure)
-                        .await
+                    create_notebook_dir_at(
+                        root,
+                        notebook,
+                        CreateMode::Ensure,
+                        disable_commit_signatures,
+                    )
+                    .await
                 },
             }
         },
@@ -468,6 +480,7 @@ pub(super) async fn create_notebook_dir_at(
     root: &std::path::Path,
     notebook: &str,
     mode: CreateMode,
+    disable_commit_signatures: bool,
 ) -> Result<PathBuf, NbError> {
     match probe_notebook_dir(root, notebook)? {
         Probe::Ready(existing) => {
@@ -502,7 +515,13 @@ pub(super) async fn create_notebook_dir_at(
                 {
                     std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
-                return finish_new_notebook_dir(root, notebook, &path).await;
+                return finish_new_notebook_dir(
+                    root,
+                    notebook,
+                    &path,
+                    disable_commit_signatures,
+                )
+                .await;
             },
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 match await_ready(root, notebook).await? {
@@ -548,8 +567,12 @@ async fn finish_new_notebook_dir(
     root: &Path,
     notebook: &str,
     path: &Path,
+    disable_commit_signatures: bool,
 ) -> Result<PathBuf, NbError> {
-    let _ours = match crate::git::notebook_init_empty(path) {
+    let _ours = match crate::git::notebook_init_empty(
+        path,
+        disable_commit_signatures,
+    ) {
         Ok(hash) => hash,
         Err(e) => {
             tracing::warn!(

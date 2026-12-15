@@ -33,6 +33,7 @@ mod native_reads_tripwire;
 mod note_identity;
 mod show_line_wrap;
 mod show_probe;
+mod signing_policy;
 mod subcommand_collision;
 mod tasks_tags;
 mod transaction;
