@@ -194,16 +194,36 @@ pub(crate) fn scope_files_recursive(
 
 /// Checklist items of a todo file body, in file order: `true` is
 /// closed. Only top-level `- [ ]` / `- [x]` / `- [X]` markers
-/// count; anything else is body text.
+/// count; anything else is body text. Byte-based: never decodes,
+/// so items with non-UTF-8 payloads count exactly as written.
 pub(crate) fn todo_items(source: &[u8]) -> Vec<bool> {
+    todo_items_detailed(source)
+        .into_iter()
+        .map(|(closed, _)| closed)
+        .collect()
+}
+
+/// Detailed checklist scan backing [`todo_items`]: `(closed,
+/// text-bytes)` per matched line, in file order. Text bytes are
+/// the line remainder after the checkbox prefix and one optional
+/// separating space, trailing `\r` stripped, otherwise untrimmed.
+/// The scan is byte-based and never decodes; callers needing
+/// faithful text must validate the whole file as UTF-8 first.
+pub(crate) fn todo_items_detailed(source: &[u8]) -> Vec<(bool, &[u8])> {
     let mut out = Vec::new();
     for line in source.split(|b| *b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.starts_with(b"- [ ]") {
-            out.push(false);
-        } else if line.starts_with(b"- [x]") || line.starts_with(b"- [X]") {
-            out.push(true);
-        }
+        let (closed, rest) = if let Some(rest) = line.strip_prefix(b"- [ ]") {
+            (false, rest)
+        } else if let Some(rest) = line.strip_prefix(b"- [x]") {
+            (true, rest)
+        } else if let Some(rest) = line.strip_prefix(b"- [X]") {
+            (true, rest)
+        } else {
+            continue;
+        };
+        let text = rest.strip_prefix(b" ").unwrap_or(rest);
+        out.push((closed, text));
     }
     out
 }

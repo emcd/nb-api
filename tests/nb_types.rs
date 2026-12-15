@@ -1,6 +1,6 @@
 use nb_api::{
-    BoundaryAt, LineEdit, LineEol, LinePosition, LineRef, NoteTarget,
-    Occurrence, SearchMode, TaskStatus,
+    BoundaryAt, Fingerprint, LineEdit, LineEol, LinePosition, LineRef,
+    NoteTarget, Occurrence, SearchMode, TaskEntry, TaskStatus,
 };
 
 #[test]
@@ -89,6 +89,51 @@ fn task_status_deserializes_lowercase_values() {
     assert_eq!(status, TaskStatus::Open);
     let status: TaskStatus = serde_json::from_str("\"closed\"").unwrap();
     assert_eq!(status, TaskStatus::Closed);
+}
+
+#[test]
+fn task_status_serializes_lowercase_values() {
+    assert_eq!(
+        serde_json::to_string(&TaskStatus::Open).unwrap(),
+        "\"open\""
+    );
+    assert_eq!(
+        serde_json::to_string(&TaskStatus::Closed).unwrap(),
+        "\"closed\""
+    );
+}
+
+#[test]
+fn task_entry_wire_round_trip_carries_lowercase_state() {
+    let entry = TaskEntry {
+        selector: "home:chores.todo.md#task-2".to_string(),
+        path: "chores.todo.md".to_string(),
+        numeric_id: Some(7),
+        text: "Buy milk".to_string(),
+        state: TaskStatus::Open,
+        fingerprint: format!("b3:{}", "0".repeat(64))
+            .parse::<Fingerprint>()
+            .unwrap(),
+    };
+    let json = serde_json::to_string(&entry).unwrap();
+    assert!(
+        json.contains("\"state\":\"open\""),
+        "state must serialize lowercase: {json}"
+    );
+    let back: TaskEntry = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, entry);
+
+    let closed = TaskEntry {
+        state: TaskStatus::Closed,
+        ..entry
+    };
+    let json = serde_json::to_string(&closed).unwrap();
+    assert!(
+        json.contains("\"state\":\"closed\""),
+        "state must serialize lowercase: {json}"
+    );
+    let back: TaskEntry = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, closed);
 }
 
 #[test]

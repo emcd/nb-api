@@ -106,10 +106,16 @@ the fixture content.
 The entry's fingerprint identifies the revision the text/state
 were read from. The contract (rustdoc) states entries are
 snapshots: mutation flows must revalidate against the current
-file (existing show/fingerprint and transaction checks), which
-the entry now feeds in one lookup instead of a re-read plus
-re-scan. A test pins detectability: after modifying the file, the
-listing fingerprint differs from a fresh show fingerprint.
+file (existing show/fingerprint and transaction checks). The
+entry fingerprint is a raw-bytes BLAKE3 over the exact file bytes
+(byte-exact per the normative spec — a document-body fingerprint
+could miss a toggle of the todo title item, which lives in
+metadata ranges), so staleness is detected by comparing against
+a fresh listing (or a recomputed raw hash), not by passing it as
+a document-fingerprint expectation; rustdoc states the distinct
+hash domains explicitly. The library gains no write path keyed
+on listing data. A test pins detectability: after modifying the
+file, the listing fingerprint differs from a fresh listing.
 
 ## Risks / Trade-offs
 

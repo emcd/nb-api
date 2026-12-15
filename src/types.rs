@@ -76,6 +76,35 @@ pub struct ListEntry {
     pub numeric_id: Option<u32>,
 }
 
+/// One detailed checklist item: identity fields matching
+/// [`ListEntry`] for the containing todo file, plus the item text,
+/// its open/closed state, and a fingerprint of the exact file
+/// bytes the listing was taken from.
+///
+/// The fingerprint is a raw-bytes BLAKE3 over the scanned file —
+/// a snapshot identity for staleness detection (compare against a
+/// fresh listing or a recomputed raw hash). It is *not* the
+/// document-body fingerprint used by show/edit expectations, and
+/// must not be passed as one. Entries are read-model snapshots:
+/// they never authorize mutation by themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct TaskEntry {
+    pub selector: String,
+    pub path: String,
+    /// Numeric `.index` id when resolvable via `.index` scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numeric_id: Option<u32>,
+    /// Item text after the checkbox prefix (see
+    /// [`crate::NbClient::list_tasks_detailed`]).
+    pub text: String,
+    /// Open/closed state of this item.
+    pub state: crate::TaskStatus,
+    /// Raw-bytes fingerprint of the containing file at listing
+    /// time (snapshot identity, not a document fingerprint).
+    pub fingerprint: Fingerprint,
+}
+
 /// Classify record: kind, path, and shadow-aware selector for one
 /// id, without reading content beyond classification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

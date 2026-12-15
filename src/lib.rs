@@ -76,10 +76,10 @@ pub use types::{
     BodyFragment, BoundaryAt, Classify, CommitOutcome, EntityKind, KindSet,
     LineAnchor, LineEdit, LineEol, LinePosition, LineRef, ListEntry, NoteLine,
     NoteLineHit, NoteTarget, Occurrence, OpOutcome, SearchNoteLines, ShowNote,
-    ShowNoteLines, TodoSummary,
+    ShowNoteLines, TaskEntry, TodoSummary,
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Configuration for constructing an [`NbClient`].
@@ -163,7 +163,7 @@ pub enum SearchMode {
 }
 
 /// Status filter for `nb tasks`.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TaskStatus {

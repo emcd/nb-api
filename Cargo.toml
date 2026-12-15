@@ -23,6 +23,8 @@ include = [
 [dev-dependencies]
 serde_json = "1.0"
 proptest = "1.4"
+# Exact-hash pins for TaskEntry snapshot fingerprints.
+blake3 = "1.5"
 
 # Collapse-support probe in cross-process tests (Linux only).
 [target.'cfg(target_os = "linux")'.dev-dependencies]

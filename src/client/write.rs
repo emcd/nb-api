@@ -355,6 +355,127 @@ impl NbClient {
         .await
     }
 
+    /// Lists todo checklist items with text and state: one
+    /// [`crate::TaskEntry`] per `- [ ]` / `- [x]` / `- [X]` item
+    /// in `.todo.md` files under the scope (recursive iff set), in
+    /// file order with 1-based task positions. Parameters,
+    /// filtering, and gating match [`Self::list_tasks_typed`]
+    /// exactly; counting uses the identical byte predicate (the
+    /// typed listing is the boolean projection of the same scan),
+    /// with numbering assigned before filtering so filtered views
+    /// keep ordinal gaps. `text` is the line remainder after the
+    /// checkbox prefix and one optional separating space, trailing
+    /// carriage return stripped, otherwise untrimmed.
+    ///
+    /// Entries are read-model snapshots: `fingerprint` is a
+    /// raw-bytes BLAKE3 over the exact file bytes scanned (compare
+    /// against a fresh listing to detect staleness; it is not the
+    /// document-body fingerprint used by show/edit expectations
+    /// and must not be passed as one). Listing data never
+    /// authorizes mutation by itself.
+    ///
+    /// Divergence from the typed listing: a `.todo.md` container
+    /// that is not valid UTF-8 anywhere (task payload or prose)
+    /// fails the whole call with typed `NonUtf8` here, while the
+    /// typed listing keeps byte-based counting. Zero `nb` spawns.
+    pub async fn list_tasks_detailed(
+        &self,
+        folder: Option<&str>,
+        status: Option<TaskStatus>,
+        recursive: bool,
+        notebook: Option<&str>,
+    ) -> Result<Vec<crate::TaskEntry>, NbError> {
+        validate_folder_option(folder)?;
+        let notebook = self.resolve_notebook_name(notebook)?;
+        let root = self.native_notebook_root(&notebook).await?;
+        // Leading slashes are NOT trimmed: absolute forms
+        // fail closed as NotFound inside confinement.
+        let scope = folder.unwrap_or_default().to_string();
+        let want_closed = status.map(|s| matches!(s, TaskStatus::Closed));
+        self.with_notebook_gate_native(&root, async {
+            let rels = if recursive {
+                crate::scope::scope_files_recursive(&root, &scope)?
+            } else {
+                crate::scope::scope_files(&root, &scope)?
+            };
+            let mut out = Vec::new();
+            for rel in rels {
+                if crate::native::document_kind_for_rel(&rel)
+                    != crate::DocumentKind::Todo
+                {
+                    continue;
+                }
+                let abs = root.join(&rel);
+                let bytes = std::fs::read(&abs).map_err(|e| NbError::Io {
+                    path: abs.clone(),
+                    source: e.into(),
+                })?;
+                // Whole-file validation (task payloads and prose
+                // alike) before any text is produced; mirrors
+                // `list_todos`. The typed listing never decodes
+                // and is unaffected.
+                if std::str::from_utf8(&bytes).is_err() {
+                    let selector = crate::native::canonical_selector(
+                        &notebook, &root, &rel,
+                    )?;
+                    return Err(NbError::NonUtf8 {
+                        selector,
+                        path: rel.clone(),
+                        kind: "todo".to_string(),
+                        mime_hint: None,
+                    });
+                }
+                let file = self.list_entry_for(&notebook, &root, &rel).await?;
+                // Raw-bytes fingerprint: BLAKE3 hex output is
+                // canonical by construction, so parsing cannot
+                // fail on format grounds.
+                let fingerprint: crate::Fingerprint =
+                    format!("b3:{}", blake3::hash(&bytes).to_hex())
+                        .parse()
+                        .expect("blake3 hex is a canonical fingerprint");
+                for (i, (closed, text_bytes)) in
+                    crate::scope::todo_items_detailed(&bytes)
+                        .into_iter()
+                        .enumerate()
+                {
+                    if let Some(want) = want_closed
+                        && want != closed
+                    {
+                        continue;
+                    }
+                    // Whole-file validation above makes this
+                    // conversion infallible at ASCII boundaries;
+                    // keep the typed path defensive regardless.
+                    let text = match std::str::from_utf8(text_bytes) {
+                        Ok(text) => text.to_string(),
+                        Err(_) => {
+                            return Err(NbError::NonUtf8 {
+                                selector: file.selector.clone(),
+                                path: rel.clone(),
+                                kind: "todo".to_string(),
+                                mime_hint: None,
+                            });
+                        },
+                    };
+                    out.push(crate::TaskEntry {
+                        selector: format!("{}#task-{}", file.selector, i + 1),
+                        path: file.path.clone(),
+                        numeric_id: file.numeric_id,
+                        text,
+                        state: if closed {
+                            TaskStatus::Closed
+                        } else {
+                            TaskStatus::Open
+                        },
+                        fingerprint: fingerprint.clone(),
+                    });
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Lists todo files as summaries: one [`crate::TodoSummary`] per
     /// `.todo.md` file under the scope (recursive iff set) with task
     /// counts and derived state (`Done` iff at least one item exists

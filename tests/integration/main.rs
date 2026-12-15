@@ -35,6 +35,7 @@ mod show_line_wrap;
 mod show_probe;
 mod signing_policy;
 mod subcommand_collision;
+mod task_entry_listing;
 mod tasks_tags;
 mod transaction;
 mod transaction_pinning;
