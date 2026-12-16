@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-16
 
 ### Added
 
@@ -49,6 +49,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   adopters see no behavior change. The frozen 0.5.0 audit's
   reference to the removed `disable_git_signing` field is
   historical and unchanged.
+
+- Detailed task listing: `TaskEntry` and
+  `NbClient::list_tasks_detailed` carry each checklist item's
+  text and open/closed state plus a raw-bytes snapshot
+  fingerprint of its todo file, alongside the unchanged typed
+  listing. `TaskStatus` now also serializes (`"open"` /
+  `"closed"`). Purely additive; no breaking changes.
 
 ## [0.5.0] - 2026-12-10
 
