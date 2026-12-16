@@ -57,42 +57,49 @@ nb-api = { version = "0.5", features = ["schemars"] }
 
 ### Example
 
+Create the client with a default notebook folded into the config:
+
 ```rust
 use nb_api::{Config, NbClient};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config {
-        notebook: Some("myproject".to_string()),
-        ..Default::default()
-    };
-    let client = NbClient::new(&config)?;
+let config = Config {
+    notebook: Some("myproject".to_string()),
+    ..Default::default()
+};
+let client = NbClient::new(&config)?;
+```
 
-    // Create a note
-    let outcome = client.add_note(
-        Some("My Note"),
-        "Note content with `backticks` works fine.",
-        &["design".to_string(), "api".to_string()],
-        Some("docs"),
-        None,
-    ).await?;
-    println!("{:?}", outcome.ops[0].path);
+Create a note with tags in a folder:
 
-    let shown = client.show_note("docs/…", None).await?;
-    println!("{}", shown.fingerprint);
+```rust
+let outcome = client.add_note(
+    Some("My Note"),
+    "Note content with `backticks` works fine.",
+    &["design".to_string(), "api".to_string()],
+    Some("docs"),
+    None,
+).await?;
+println!("{:?}", outcome.ops[0].path);
+```
 
-    // Search notes (typed)
-    let results = client.search_notes_typed(
-        &["API".to_string()],
-        nb_api::SearchMode::Any,
-        &[],
-        None,
-        None,
-    ).await?;
-    println!("{}", results.len());
+Show the note again and print its fingerprint:
 
-    Ok(())
-}
+```rust
+let shown = client.show_note("docs/…", None).await?;
+println!("{}", shown.fingerprint);
+```
+
+Search notes with the typed search API:
+
+```rust
+let results = client.search_notes_typed(
+    &["API".to_string()],
+    nb_api::SearchMode::Any,
+    &[],
+    None,
+    None,
+).await?;
+println!("{}", results.len());
 ```
 
 ## API Surface
