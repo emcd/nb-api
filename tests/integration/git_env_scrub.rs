@@ -373,6 +373,13 @@ fn run_git(git: &Path, cwd: &Path, args: &[&str]) -> String {
 fn init_decoy_repo(decoy: &Path, git: &Path) {
     std::fs::create_dir_all(decoy).expect("create decoy dir");
     run_git(git, decoy, &["init", "-q"]);
+    // Deterministic snapshot domain: disable detached
+    // auto-maintenance/gc so no transient lock files (e.g.
+    // `.git/objects/maintenance.lock`) can appear or vanish
+    // between the before/after snapshots for reasons unrelated
+    // to fixture spawns (observed on hosted Ubuntu runners).
+    run_git(git, decoy, &["config", "maintenance.auto", "false"]);
+    run_git(git, decoy, &["config", "gc.auto", "0"]);
     std::fs::write(decoy.join("sentinel.txt"), "decoy sentinel\n")
         .expect("write decoy sentinel");
     run_git(git, decoy, &["add", "--", "sentinel.txt"]);
