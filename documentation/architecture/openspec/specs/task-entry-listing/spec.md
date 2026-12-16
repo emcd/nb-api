@@ -115,4 +115,3 @@ listing's byte-based behavior for such containers SHALL NOT change.
   every item payload is valid
 - **THEN** `list_tasks_detailed` SHALL return `NonUtf8`, while the
   typed listing SHALL retain its original counts and selectors
-

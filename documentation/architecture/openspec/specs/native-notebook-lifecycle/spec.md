@@ -187,4 +187,3 @@ pinentry handling in either mode.
   configuration does not require signing
 - **THEN** commits SHALL succeed unsigned, identical in outcome to
   the default mode under such a configuration
-

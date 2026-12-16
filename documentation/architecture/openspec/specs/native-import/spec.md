@@ -304,4 +304,3 @@ notebook creation or mutation.
   usable final path segment, with the target notebook missing
 - **THEN** the system SHALL return `ValidationError` after the
   fetch and SHALL NOT create the notebook or any note
-
