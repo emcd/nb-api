@@ -37,6 +37,32 @@ fn command_failed_renders_missing_exit_code_unknown() {
 }
 
 #[test]
+fn convert_failed_display_and_serde_round_trip() {
+    let err = NbError::ConvertFailed {
+        reason: "pandoc_missing".to_string(),
+    };
+    let text = err.to_string();
+    assert!(text.contains("pandoc_missing"), "{text:?}");
+    assert!(
+        text.contains("install sandbox-capable pandoc"),
+        "missing display carries sanitized remediation: {text:?}"
+    );
+    let other = NbError::ConvertFailed {
+        reason: "timeout".to_string(),
+    };
+    let other_text = other.to_string();
+    assert!(other_text.contains("timeout"), "{other_text:?}");
+    assert!(
+        !other_text.contains("install"),
+        "non-missing categories carry no remediation: {other_text:?}"
+    );
+    let json = serde_json::to_string(&err).unwrap();
+    assert!(json.contains("\"convert_failed\""), "{json}");
+    let back: NbError = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, err);
+}
+
+#[test]
 fn fetch_failed_display_and_serde_round_trip() {
     let err = NbError::FetchFailed {
         url: "https://example.com:8443".to_string(),

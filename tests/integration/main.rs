@@ -20,6 +20,7 @@ mod duplicate_title;
 mod edit_mode_required;
 mod eol_model;
 mod git_env_scrub;
+mod live_pandoc_convert;
 mod native_import;
 mod native_lifecycle;
 mod native_lifecycle_hardening;

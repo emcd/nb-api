@@ -120,6 +120,7 @@ async fn optout_refuses_without_connection() {
                 &format!("http://127.0.0.1:{port}/note.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -147,6 +148,7 @@ async fn happy_path_derives_filename_and_outcome() {
                 &format!("http://127.0.0.1:{port}/dir/note.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await
@@ -175,6 +177,7 @@ async fn override_wins_over_derived_name() {
                 &format!("http://127.0.0.1:{port}/other.md"),
                 None,
                 Some("custom.md"),
+                false,
                 None,
             )
             .await
@@ -242,6 +245,7 @@ async fn redirect_chain_relative_and_scheme_relative() {
                 &format!("http://127.0.0.1:{port}/start"),
                 None,
                 None,
+                false,
                 None,
             )
             .await
@@ -275,6 +279,7 @@ async fn redirect_overflow_fails_typed() {
                 &format!("http://127.0.0.1:{port}/loop"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -301,6 +306,7 @@ async fn http_error_diagnostics_are_sanitized() {
                 &format!("http://127.0.0.1:{port}/secret-path.md?token=SECRETTOKEN123"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -331,6 +337,7 @@ async fn binary_body_and_collision_parity() {
                 &format!("http://127.0.0.1:{port}/bin.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -346,6 +353,7 @@ async fn binary_body_and_collision_parity() {
                 &format!("http://127.0.0.1:{port}/note.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await
@@ -355,6 +363,7 @@ async fn binary_body_and_collision_parity() {
                 &format!("http://127.0.0.1:{port}/note.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -378,6 +387,7 @@ async fn invalid_override_refuses_before_fetch() {
                 &format!("http://127.0.0.1:{port}/note.md"),
                 None,
                 Some("../evil.md"),
+                false,
                 None,
             )
             .await;
@@ -405,7 +415,13 @@ async fn underivable_name_refuses_after_fetch_without_creating() {
         };
         let client = NbClient::new(&config).expect("client");
         let result = client
-            .import_url(&format!("http://127.0.0.1:{port}/"), None, None, None)
+            .import_url(
+                &format!("http://127.0.0.1:{port}/"),
+                None,
+                None,
+                false,
+                None,
+            )
             .await;
         assert!(
             matches!(result, Err(NbError::ValidationError { .. })),
@@ -436,6 +452,7 @@ async fn userinfo_and_scheme_refuse_before_connect() {
                 &format!("http://user:pass@127.0.0.1:{port}/note.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -444,7 +461,7 @@ async fn userinfo_and_scheme_refuse_before_connect() {
             "userinfo must refuse, got {userinfo:?}"
         );
         let scheme = client
-            .import_url("ftp://127.0.0.1/note.md", None, None, None)
+            .import_url("ftp://127.0.0.1/note.md", None, None, false, None)
             .await;
         assert!(
             matches!(scheme, Err(NbError::ValidationError { .. })),
@@ -469,6 +486,7 @@ async fn malformed_and_destinationless_redirects_fail_typed() {
                 &format!("http://127.0.0.1:{port}/a.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -485,6 +503,7 @@ async fn malformed_and_destinationless_redirects_fail_typed() {
                 &format!("http://127.0.0.1:{port}/b.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;
@@ -517,6 +536,7 @@ async fn exact_cap_admits_and_overflow_fails_at_production_cap() {
                 &format!("http://127.0.0.1:{port}/exact.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await
@@ -531,6 +551,7 @@ async fn exact_cap_admits_and_overflow_fails_at_production_cap() {
                 &format!("http://127.0.0.1:{port}/over.md"),
                 None,
                 None,
+                false,
                 None,
             )
             .await;

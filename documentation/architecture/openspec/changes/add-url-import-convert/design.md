@@ -210,10 +210,15 @@ Failure mapping (fixed categories only, mirroring `FetchFailed`
 sanitization; raw OS errors, exit text, and stderr never
 surface):
 
-- Spawn `NotFound` (executable resolution absence) →
-  `pandoc_missing`. This category is reserved for resolution
-  absence only.
-- Any other spawn IO error → `spawn_failed`.
+- Bare converter names are resolved by the library's own
+  `PATH` search to a concrete executable path before launch
+  (platform spawner lookup of a bare name can shell-fallback
+  a shebang-less executable file; direct-path launch cannot).
+  No executable candidate on the search path →
+  `pandoc_missing`, reserved for resolution absence only.
+- Any spawn failure after resolution — including an
+  installed executable whose interpreter is missing and
+  exec-format errors — → `spawn_failed`.
 - Nonzero child exit → `pandoc_failed`, including early exit
   that breaks the stdin pipe while input is in flight: the
   child's exit outcome takes precedence over the resulting

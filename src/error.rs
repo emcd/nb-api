@@ -162,6 +162,25 @@ pub enum NbError {
         reason: String,
     },
 
+    /// A URL-import conversion failed (converter missing or
+    /// unusable, conversion child failure, deadline, or output
+    /// cap). Diagnostics are fixed sanitized categories only:
+    /// `reason` is one of `pandoc_missing` (executable
+    /// resolution absence only), `spawn_failed` (any other
+    /// spawn IO error), `pandoc_failed` (nonzero converter
+    /// exit), `pipe_failed` (stdin/stdout/wait IO errors not
+    /// explained by the child's exit), `timeout` (deadline
+    /// expiry), `invalid_utf8` (non-UTF-8 converter stdout),
+    /// or `output_too_large` (converted-output cap). No raw OS
+    /// error text, converter stderr, or exit text ever
+    /// surfaces. Remediation for `pandoc_missing`: install a
+    /// sandbox-capable pandoc (2.15 or later) on `PATH`, or
+    /// import without conversion.
+    ConvertFailed {
+        /// Fixed sanitized failure category.
+        reason: String,
+    },
+
     /// Format-dispatch refusal (R3 revision).
     ///
     /// `parse(bytes, FromPath(path))` returned this error because
@@ -358,6 +377,18 @@ impl std::fmt::Display for NbError {
             },
             Self::FetchFailed { url, reason } => {
                 write!(f, "fetch failed ({url}): {reason}")
+            },
+            Self::ConvertFailed { reason } => {
+                if reason == "pandoc_missing" {
+                    write!(
+                        f,
+                        "conversion failed: {reason}; install \
+                         sandbox-capable pandoc (2.15 or later) on \
+                         PATH or import without conversion"
+                    )
+                } else {
+                    write!(f, "conversion failed: {reason}")
+                }
             },
             Self::UnsupportedDocumentFormat {
                 extension,

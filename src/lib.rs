@@ -4,7 +4,8 @@
 //! `.index` scans under a process-shared gate — no `nb` subprocess
 //! is spawned in production code paths. Production child processes
 //! are `git` (with env scrubbing) plus one `date` probe with a
-//! silent fallback; opt-in `EvaluateNbrc` executes caller-selected
+//! silent fallback, and — only when a caller requests URL-import
+//! conversion — one sandboxed `pandoc` exec; opt-in `EvaluateNbrc` executes caller-selected
 //! rc code, which may launch commands of its own. The `nb` CLI is
 //! needed only for the retained true-oracle test harness (its
 //! dedicated profile lands with the cutover's validation section),
@@ -14,10 +15,12 @@
 //! # Windows host precondition (0.5.0)
 //!
 //! Production child processes (`git` capture/status probes, one
-//! `date` probe with a silent fallback) are spawned with no
+//! `date` probe with a silent fallback, and the conditional
+//! sandboxed `pandoc` conversion exec) are spawned with no
 //! inherited stdio of our own: piped or nulled on all three
-//! handles, so they never read or write the host console and
-//! hooks observe EOF. What this does NOT do: these call sites leave general inheritance enabled
+//! handles (conversion feeds stdin and drains stdout by design
+//! and nulls stderr), so they never read or write the host
+//! console and hooks observe EOF. What this does NOT do: these call sites leave general inheritance enabled
 //! (the Rust std default; stdio configuration does not alter it),
 //! so a host inherit-window held open across a library
 //! call can still be adopted by our `git` children. The
@@ -38,6 +41,7 @@
 //! `index.lock` wait is deferred.
 
 mod client;
+mod convert;
 mod error;
 mod fetch;
 pub mod fingerprint;

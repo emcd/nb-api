@@ -33,7 +33,8 @@ consumers that need JSON Schema generation (e.g., MCP tool parameters).
 ### Prerequisites
 
 Runtime: Git (library git ops shell out with env scrubbing; no
-`nb` subprocess runs in production paths). The `nb` CLI
+`nb` subprocess runs in production paths), plus pandoc (2.15 or
+later) only for callers requesting `import_url` conversion. The `nb` CLI
 (7.24.0) is needed only to run the retained true-oracle test
 harness — library consumers do not install it:
 
@@ -172,6 +173,7 @@ post-write selector derivation for cross-process safety.
 |--------|-------------|
 | `add_bookmark` | Save a URL as a bookmark |
 | `import_note` | Import a local file as a note (path-typed source, file-only, no `convert`) |
+| `import_url` | Import an `http`/`https` URL as a note behind the `access_network` opt-in; `convert: true` transforms fetched HTML to Markdown via sandboxed `pandoc` (2.15+) when available |
 | `add_folder` | Create a folder |
 | `show_notebook_status` | Show notebook status (native git porcelain) |
 | `show_notebook_path` | Get the filesystem path for a notebook |
@@ -180,7 +182,7 @@ post-write selector derivation for cross-process safety.
 
 | Type | Description |
 |------|-------------|
-| `NbClient` | Async native notebook client (production child processes are `git` plus one `date` probe; `nb` solely for the true-oracle test harness) |
+| `NbClient` | Async native notebook client (production child processes are `git` plus one `date` probe, plus sandboxed `pandoc` only when URL-import conversion is requested; `nb` solely for the true-oracle test harness) |
 | `Transaction` | Collect-then-commit plan; drop discards; `commit` validates-all / apply-all / ≤1 Git checkpoint |
 | `CommitOutcome` / `OpOutcome` | Structured commit results |
 | `ShowNote` / `ShowNoteLines` / `SearchNoteLines` | Structured read results |

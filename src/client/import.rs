@@ -157,20 +157,43 @@ impl NbClient {
     /// filename override when given (validated before fetching),
     /// else the effective URL's last path segment (validated
     /// after the fetch, before any notebook creation).
+    ///
+    /// With `convert: true`, the admitted fetched text is
+    /// transformed from HTML to Markdown before commit by a
+    /// guarded, sandboxed `pandoc` exec (fixed argv `--sandbox
+    /// --from html --to markdown --wrap=preserve`, stdin to
+    /// stdout; sandbox-capable pandoc 2.15+ required on
+    /// `PATH`). Fetched HTML cannot make the converter retrieve
+    /// additional file or network content, and builds without
+    /// sandbox support fail closed — there is no unsandboxed
+    /// retry. The converter executable itself is trusted host
+    /// software. Conversion is bounded (one 30-second deadline,
+    /// 10 MiB converted-output cap) and fails typed and
+    /// sanitized via [`NbError::ConvertFailed`]; a failed
+    /// conversion creates nothing. Destination naming is
+    /// unchanged by conversion (a derived `page.html` holds
+    /// Markdown, matching `nb`). `convert: false` imports
+    /// fetched bytes verbatim, byte-identical to the
+    /// pre-conversion entry point.
     pub async fn import_url(
         &self,
         url: &str,
         folder: Option<&str>,
         filename: Option<&str>,
+        convert: bool,
         notebook: Option<&str>,
     ) -> Result<CommitOutcome, NbError> {
-        self.import_url_with_fetch(
+        self.import_url_seamed(
             url,
             folder,
             filename,
+            convert,
             notebook,
             &crate::fetch::FetchLimits::default(),
             ureq::unversioned::resolver::DefaultResolver::default,
+            &crate::convert::ConvertLimits::default(),
+            crate::convert::CONVERT_PROGRAM,
+            None,
         )
         .await
         .0
@@ -183,6 +206,7 @@ impl NbClient {
     /// underneath the shared deadline boundary and synchronize
     /// on the flag to prove a timed-out import leaves no
     /// notebook effects after late worker completion.
+    #[cfg(test)]
     pub(super) async fn import_url_with_fetch<
         R: ureq::unversioned::resolver::Resolver + Send + 'static,
     >(
@@ -193,6 +217,47 @@ impl NbClient {
         notebook: Option<&str>,
         limits: &crate::fetch::FetchLimits,
         make_resolver: impl FnMut() -> R + Send + 'static,
+    ) -> (
+        Result<CommitOutcome, NbError>,
+        Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        self.import_url_seamed(
+            url,
+            folder,
+            filename,
+            false,
+            notebook,
+            limits,
+            make_resolver,
+            &crate::convert::ConvertLimits::default(),
+            crate::convert::CONVERT_PROGRAM,
+            None,
+        )
+        .await
+    }
+
+    /// `import_url` with injectable fetch limits, resolver
+    /// factory, conversion limits, converter program, and
+    /// converter PATH value,
+    /// returning the fetch worker-completion flag alongside the
+    /// result. Production callers use [`Self::import_url`];
+    /// crate-internal tests inject stub converters and tiny
+    /// bounds underneath the same admission/commit pipeline.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn import_url_seamed<
+        R: ureq::unversioned::resolver::Resolver + Send + 'static,
+    >(
+        &self,
+        url: &str,
+        folder: Option<&str>,
+        filename: Option<&str>,
+        convert: bool,
+        notebook: Option<&str>,
+        limits: &crate::fetch::FetchLimits,
+        make_resolver: impl FnMut() -> R + Send + 'static,
+        convert_limits: &crate::convert::ConvertLimits,
+        convert_program: &str,
+        convert_path_var: Option<std::ffi::OsString>,
     ) -> (
         Result<CommitOutcome, NbError>,
         Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -249,6 +314,17 @@ impl NbClient {
                         location: None,
                     }
                 })?;
+            let content = if convert {
+                crate::convert::convert_html_on_path(
+                    &content,
+                    convert_program,
+                    convert_path_var.as_deref(),
+                    convert_limits,
+                )
+                .await?
+            } else {
+                content
+            };
             self.commit_imported_content(content, dest, notebook).await
         }
         .await;
