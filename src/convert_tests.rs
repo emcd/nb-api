@@ -4,7 +4,9 @@ use std::fs;
 use std::io::{Read, Write};
 #[cfg(feature = "testing")]
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+#[cfg(any(feature = "testing", unix))]
+use std::path::Path;
+use std::path::PathBuf;
 #[cfg(feature = "testing")]
 use std::sync::Arc;
 #[cfg(feature = "testing")]
@@ -611,6 +613,33 @@ fn git_stdout(root: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
+/// Pins a repo-local git identity on the fixture notebook so
+/// committing imports succeed on hosts without a configured
+/// global identity (hosted runners). In-crate tests aim the
+/// client via the store-root override instead of isolated
+/// environment/HOME, so the hermetic fixture identity in its
+/// HOME gitconfig is not in effect here.
+#[cfg(feature = "testing")]
+fn ensure_git_identity(root: &Path) {
+    for (key, value) in [
+        ("user.email", "nb-api-test@example.com"),
+        ("user.name", "nb-api test"),
+    ] {
+        let mut cmd = std::process::Command::new("git");
+        crate::git_env::scrub_git_env_std(&mut cmd);
+        let out = cmd
+            .current_dir(root)
+            .args(["config", "--local", key, value])
+            .output()
+            .expect("git config runs");
+        assert!(
+            out.status.success(),
+            "git config {key} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 #[cfg(feature = "testing")]
 fn tree_snapshot(root: &Path) -> (String, Vec<u8>) {
     (
@@ -646,6 +675,7 @@ async fn converted_import_commits_stub_markdown() {
     })
     .expect("client");
     client.store_root_override = Some(env.nb_dir().to_path_buf());
+    ensure_git_identity(&env.nb_dir().join(env.notebook()));
     let url = format!("http://127.0.0.1:{port}/page.html");
     let outcome = client
         .import_url_seamed(
@@ -894,6 +924,7 @@ async fn converted_override_wins_and_collision_is_hard() {
     let program = write_stub(&dir, body);
     let program_str = program.to_str().expect("utf8 path").to_string();
     let root = env.nb_dir().join(env.notebook());
+    ensure_git_identity(&root);
 
     let mut client = NbClient::new(&Config {
         notebook: Some(env.notebook().to_string()),
