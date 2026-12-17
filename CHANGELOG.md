@@ -5,6 +5,39 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-17
+
+### Added
+
+- URL-import conversion: `NbClient::import_url` gains a
+  `convert: bool` parameter (ordered before `notebook`,
+  mirroring the pre-0.5.0 import shape). With `convert: true`,
+  admitted fetched HTML transforms to Markdown via guarded,
+  sandboxed `pandoc` exec (fixed argv `--sandbox --from html
+  --to markdown --wrap=preserve`; a sandbox-capable pandoc
+  2.15 or later on `PATH` is required, and builds without
+  sandbox support fail closed — there is no unsandboxed
+  retry). Conversion is bounded (one 30-second deadline,
+  10 MiB converted-output cap) and commits through the
+  identical admission/collision pipeline; the destination
+  name is unchanged (a derived `page.html` holds Markdown,
+  matching `nb`). `convert: false` is byte-identical to
+  0.5.1 behavior, and file import (`import_note`) remains
+  verbatim-only. The `pandoc` executable itself is trusted
+  host software: sandboxing confines what fetched content
+  can make it do, not the binary.
+
+#### Breaking-change audit (pre-1.0)
+
+- `import_url` gains the `convert` argument; call sites pass
+  `false` for 0.5.1 behavior or `true` to request conversion.
+- `NbError` gains the `ConvertFailed { reason }` variant
+  with fixed sanitized categories (`pandoc_missing`,
+  `spawn_failed`, `pandoc_failed`, `pipe_failed`, `timeout`,
+  `invalid_utf8`, `output_too_large`); exhaustive downstream
+  matches must add an arm. `pandoc_missing` carries install
+  remediation in its Display text.
+
 ## [0.5.1] - 2026-12-16
 
 ### Added
