@@ -1,10 +1,15 @@
 use super::*;
 use std::fs;
+#[cfg(feature = "testing")]
 use std::io::{Read, Write};
+#[cfg(feature = "testing")]
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "testing")]
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+#[cfg(feature = "testing")]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static STUB_SEQ: AtomicU64 = AtomicU64::new(0);
 

@@ -541,4 +541,3 @@ changing nothing from the import.
   at snapshot
 - **THEN** the system SHALL return `PathCollision` and change
   nothing (no note, index edit, or commit from this import)
-

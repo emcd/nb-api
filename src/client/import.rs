@@ -206,7 +206,7 @@ impl NbClient {
     /// underneath the shared deadline boundary and synchronize
     /// on the flag to prove a timed-out import leaves no
     /// notebook effects after late worker completion.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "testing"))]
     pub(super) async fn import_url_with_fetch<
         R: ureq::unversioned::resolver::Resolver + Send + 'static,
     >(
