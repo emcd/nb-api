@@ -14,7 +14,7 @@
 //! itself is trusted host software; sandboxing confines what
 //! fetched content can make it do.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -121,19 +121,26 @@ fn is_executable_file(path: &Path) -> bool {
 /// returned as an absolute path — empty `PATH` components and
 /// relative entries resolve against the current directory and
 /// are absolutized, so a relative or empty component can never
-/// reintroduce bare-name launch. On Windows the only
-/// candidate forms are `.EXE` (the name itself when already
-/// `.exe`-suffixed): `.BAT`/`.CMD` candidates are deliberately
-/// excluded because the platform spawner dispatches batch
-/// files through `cmd.exe` even on direct-path launch, which
-/// would break the no-shell guarantee.
+/// reintroduce bare-name launch. Accepted candidates must
+/// also pass the launchable-magic screen
+/// ([`has_launchable_magic`]); present-but-unlaunchable files
+/// are skipped (search continues) and reported only when no
+/// launchable candidate exists anywhere on the path. On
+/// Windows the only candidate forms are `.EXE` (the name
+/// itself when already `.exe`-suffixed): `.BAT`/`.CMD`
+/// candidates are deliberately excluded because the platform
+/// spawner dispatches batch files through `cmd.exe` even on
+/// direct-path launch, which would break the no-shell
+/// guarantee.
 pub(super) fn resolve_on_path(
     name: &str,
     path_var: Option<&OsStr>,
-) -> Option<PathBuf> {
-    let path_var: OsString = match path_var {
-        Some(v) => v.to_os_string(),
-        None => std::env::var_os("PATH")?,
+) -> ResolveOutcome {
+    let Some(path_var) = (match path_var {
+        Some(v) => Some(v.to_os_string()),
+        None => std::env::var_os("PATH"),
+    }) else {
+        return ResolveOutcome::NotFound;
     };
     let candidates: Vec<String> = {
         #[cfg(windows)]
@@ -149,17 +156,28 @@ pub(super) fn resolve_on_path(
             vec![name.to_string()]
         }
     };
+    let mut saw_unlaunchable = false;
     for dir in std::env::split_paths(&path_var) {
         for candidate in &candidates {
             let path = dir.join(candidate);
-            if is_executable_file(&path)
-                && let Ok(abs) = std::path::absolute(&path)
-            {
-                return Some(abs);
+            if !is_executable_file(&path) {
+                continue;
             }
+            if !has_launchable_magic(&path) {
+                saw_unlaunchable = true;
+                continue;
+            }
+            if let Ok(abs) = std::path::absolute(&path) {
+                return ResolveOutcome::Found(abs);
+            }
+            saw_unlaunchable = true;
         }
     }
-    None
+    if saw_unlaunchable {
+        ResolveOutcome::UnlaunchablePresent
+    } else {
+        ResolveOutcome::NotFound
+    }
 }
 
 /// Whether `program` names a path directly (contains a path
@@ -169,6 +187,61 @@ pub(super) fn resolve_on_path(
 /// any spawn failure is `spawn_failed`.
 fn has_path_separator(program: &str) -> bool {
     program.contains('/') || program.contains('\\')
+}
+
+/// Whether the file at `path` begins with a launch-direct
+/// format: a `#!` shebang line, or a known executable binary
+/// magic (ELF, Mach-O including fat binaries, PE `MZ`).
+/// Screening by magic closes the remaining spawner shell
+/// fallback: on macOS the platform launch path shell-executes
+/// even absolute shebang-less executable files (observed in
+/// hosted qualification), so absolutizing alone does not
+/// guarantee no-shell launch there. Files failing the screen
+/// are never handed to the spawner.
+fn has_launchable_magic(path: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    let mut filled = 0;
+    while filled < magic.len() {
+        match f.read(&mut magic[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => return false,
+        }
+    }
+    let m = &magic[..filled];
+    if m.len() >= 2 && &m[..2] == b"#!" {
+        return true;
+    }
+    if m.len() < 4 {
+        return false;
+    }
+    matches!(
+        m,
+        [0x7f, b'E', b'L', b'F'] // ELF
+        | [0xfe, 0xed, 0xfa, 0xce] // Mach-O 32-bit BE
+        | [0xfe, 0xed, 0xfa, 0xcf] // Mach-O 64-bit BE
+        | [0xce, 0xfa, 0xed, 0xfe] // Mach-O 32-bit LE
+        | [0xcf, 0xfa, 0xed, 0xfe] // Mach-O 64-bit LE
+        | [0xca, 0xfe, 0xba, 0xbe] // Mach-O fat BE
+        | [0xbe, 0xba, 0xfe, 0xca] // Mach-O fat LE
+        | [b'M', b'Z', ..] // PE/DOS
+    )
+}
+
+/// Outcome of [`resolve_on_path`].
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ResolveOutcome {
+    /// A launchable executable candidate, as an absolute path.
+    Found(PathBuf),
+    /// No candidate file exists on the search path.
+    NotFound,
+    /// Candidate file(s) exist but none is launchable (wrong
+    /// format for direct launch, e.g. shebang-less text).
+    UnlaunchablePresent,
 }
 
 /// Requests termination of the child and performs a bounded
@@ -221,8 +294,15 @@ pub(super) async fn convert_html_on_path(
     let resolved: PathBuf = if has_path_separator(program) {
         PathBuf::from(program)
     } else {
-        resolve_on_path(program, path_var)
-            .ok_or_else(|| convert_failed(CAT_PANDOC_MISSING))?
+        match resolve_on_path(program, path_var) {
+            ResolveOutcome::Found(p) => p,
+            ResolveOutcome::NotFound => {
+                return Err(convert_failed(CAT_PANDOC_MISSING));
+            },
+            ResolveOutcome::UnlaunchablePresent => {
+                return Err(convert_failed(CAT_SPAWN_FAILED));
+            },
+        }
     };
     let mut cmd = Command::new(&resolved);
     cmd.args(CONVERT_ARGS)
@@ -378,3 +458,7 @@ pub(super) async fn convert_html_on_path(
 #[cfg(test)]
 #[path = "convert_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "convert_import_tests.rs"]
+mod import_tests;
