@@ -16,6 +16,8 @@ use std::path::Path;
 use std::sync::Arc;
 #[cfg(feature = "testing")]
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(feature = "testing")]
+use std::time::Duration;
 
 // ---------- import-level pins (testing feature) ----------
 
@@ -71,7 +73,7 @@ fn git_stdout(root: &Path, args: &[&str]) -> String {
 /// client via the store-root override instead of isolated
 /// environment/HOME, so the hermetic fixture identity in its
 /// HOME gitconfig is not in effect here.
-#[cfg(feature = "testing")]
+#[cfg(all(feature = "testing", unix, not(target_os = "macos")))]
 fn ensure_git_identity(root: &Path) {
     for (key, value) in [
         ("user.email", "nb-api-test@example.com"),

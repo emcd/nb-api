@@ -15,16 +15,24 @@
 //! fetched content can make it do.
 
 use std::ffi::OsStr;
+#[cfg(any(not(target_os = "macos"), test))]
 use std::fs;
+#[cfg(any(not(target_os = "macos"), test))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
 use std::process::Stdio;
+#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
+#[cfg(not(target_os = "macos"))]
 use tokio::io::AsyncReadExt;
+#[cfg(not(target_os = "macos"))]
 use tokio::io::AsyncWriteExt;
+#[cfg(not(target_os = "macos"))]
 use tokio::process::Command;
 
 use crate::error::NbError;
+#[cfg(not(target_os = "macos"))]
 use crate::git_env::scrub_git_env;
 
 /// Production converter program, resolved on `PATH`.
@@ -33,6 +41,7 @@ pub(super) const CONVERT_PROGRAM: &str = "pandoc";
 /// Fixed converter argv: sandbox mode first, then the format
 /// selection mirroring `nb`'s download conversion. No shell
 /// and no caller-supplied arguments ever reach this list.
+#[cfg(not(target_os = "macos"))]
 const CONVERT_ARGS: &[&str] = &[
     "--sandbox",
     "--from",
@@ -42,12 +51,18 @@ const CONVERT_ARGS: &[&str] = &[
     "--wrap=preserve",
 ];
 
+#[cfg(not(target_os = "macos"))]
 const CAT_PANDOC_MISSING: &str = "pandoc_missing";
 const CAT_SPAWN_FAILED: &str = "spawn_failed";
+#[cfg(not(target_os = "macos"))]
 const CAT_PANDOC_FAILED: &str = "pandoc_failed";
+#[cfg(not(target_os = "macos"))]
 const CAT_PIPE_FAILED: &str = "pipe_failed";
+#[cfg(not(target_os = "macos"))]
 const CAT_TIMEOUT: &str = "timeout";
+#[cfg(not(target_os = "macos"))]
 const CAT_INVALID_UTF8: &str = "invalid_utf8";
+#[cfg(not(target_os = "macos"))]
 const CAT_OUTPUT_TOO_LARGE: &str = "output_too_large";
 
 /// Injectable conversion bounds (crate-internal test seam,
@@ -56,20 +71,30 @@ const CAT_OUTPUT_TOO_LARGE: &str = "output_too_large";
 pub(super) struct ConvertLimits {
     /// Overall deadline across stdin write, stdout drain, and
     /// exit wait.
+    #[cfg(not(target_os = "macos"))]
     pub(super) timeout: Duration,
     /// Maximum converted stdout bytes (exact cap admits).
+    #[cfg(not(target_os = "macos"))]
     pub(super) max_output: usize,
     /// Bounded reap grace after a termination request; total
     /// call latency is at most deadline plus this grace on
     /// cleanup paths.
+    #[cfg(not(target_os = "macos"))]
     pub(super) reap_grace: Duration,
 }
 
+// Manual Default: non-macOS fields carry production bounds a
+// derived impl cannot express; on macOS the field set is
+// empty and this impl is derivable there (allowed).
+#[allow(clippy::derivable_impls)]
 impl Default for ConvertLimits {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_os = "macos"))]
             timeout: Duration::from_secs(30),
+            #[cfg(not(target_os = "macos"))]
             max_output: 10 * 1024 * 1024,
+            #[cfg(not(target_os = "macos"))]
             reap_grace: Duration::from_secs(5),
         }
     }
@@ -84,6 +109,7 @@ fn convert_failed(reason: &str) -> NbError {
 /// Whether `path` is a regular file the current user can
 /// execute (any execute bit on Unix; existence as a regular
 /// file elsewhere).
+#[cfg(any(not(target_os = "macos"), test))]
 fn is_executable_file(path: &Path) -> bool {
     let Ok(md) = fs::metadata(path) else {
         return false;
@@ -139,6 +165,7 @@ fn is_executable_file(path: &Path) -> bool {
 /// on other platforms direct-path launch of an unlaunchable
 /// file fails the spawn typed `spawn_failed` with no shell
 /// involvement (pinned on Linux).
+#[cfg(any(not(target_os = "macos"), test))]
 pub(super) fn resolve_on_path(
     name: &str,
     path_var: Option<&OsStr>,
@@ -179,6 +206,7 @@ pub(super) fn resolve_on_path(
 /// Explicit-path launches (the crate-internal test seam)
 /// skip resolution and its missing-program classification:
 /// any spawn failure is `spawn_failed`.
+#[cfg(not(target_os = "macos"))]
 fn has_path_separator(program: &str) -> bool {
     program.contains('/') || program.contains('\\')
 }
@@ -193,12 +221,53 @@ fn has_path_separator(program: &str) -> bool {
 /// the primary failure category is returned unchanged —
 /// unverified cleanup is never observable in the error value
 /// and never masks the category that brought the caller here.
+#[cfg(not(target_os = "macos"))]
 async fn terminate_bounded(
     child: &mut tokio::process::Child,
     grace: Duration,
 ) {
     let _ = child.start_kill();
     let _ = tokio::time::timeout(grace, child.wait()).await;
+}
+
+/// Whether glibc `(major, minor)` guarantees direct-path
+/// launch without spawner shell fallback. Rust's Unix spawn
+/// uses the fork/`execvp` path when glibc is below 2.24
+/// (no `posix_spawnp` fast path), and glibc's `execvp` family
+/// dispatches a shell on `ENOEXEC` even for paths containing
+/// a slash — so the no-shell contract holds on Linux only
+/// for glibc 2.24+ (and for non-glibc libcs, whose `execvp`
+/// has no such fallback). Older glibc fails closed in
+/// [`convert_html_inner`] before spawn.
+#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
+fn glibc_version_supported(major: u32, minor: u32) -> bool {
+    (major, minor) >= (2, 24)
+}
+
+/// Parses a glibc version string (`"2.35"`) into
+/// `(major, minor)`, taking leading digits of each component.
+#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
+fn parse_glibc_version(s: &str) -> Option<(u32, u32)> {
+    let (major, rest) = s.split_once('.')?;
+    let minor_digits: String =
+        rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    Some((major.parse().ok()?, minor_digits.parse().ok()?))
+}
+
+/// Runtime glibc posture check for Linux-gnu hosts: true only
+/// when the installed glibc is 2.24 or newer. An
+/// unparseable version fails closed.
+#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
+fn glibc_supports_direct_spawn() -> bool {
+    let version = unsafe { libc::gnu_get_libc_version() };
+    if version.is_null() {
+        return false;
+    }
+    let Ok(s) = (unsafe { std::ffi::CStr::from_ptr(version) }).to_str() else {
+        return false;
+    };
+    parse_glibc_version(s)
+        .is_some_and(|(maj, min)| glibc_version_supported(maj, min))
 }
 
 /// Converts admitted HTML text to Markdown by executing the
@@ -244,7 +313,7 @@ pub(super) async fn convert_html_on_path(
     #[cfg(target_os = "macos")]
     {
         let _ = (input, program, path_var, limits);
-        return Err(convert_failed(CAT_SPAWN_FAILED));
+        Err(convert_failed(CAT_SPAWN_FAILED))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -265,6 +334,19 @@ async fn convert_html_inner(
         resolve_on_path(program, path_var)
             .ok_or_else(|| convert_failed(CAT_PANDOC_MISSING))?
     };
+    // Linux-gnu below 2.24: the spawner falls back to
+    // fork/execvp, which shell-dispatches ENOEXEC even for
+    // absolute paths — fail closed before spawn there (see
+    // glibc_version_supported). Resolution above already ran,
+    // so a missing converter still reports pandoc_missing.
+    #[cfg(all(
+        target_os = "linux",
+        target_env = "gnu",
+        not(target_os = "macos")
+    ))]
+    if !glibc_supports_direct_spawn() {
+        return Err(convert_failed(CAT_SPAWN_FAILED));
+    }
     let mut cmd = Command::new(&resolved);
     cmd.args(CONVERT_ARGS)
         .stdin(Stdio::piped())

@@ -1,3 +1,5 @@
+#![cfg(not(target_os = "macos"))]
+
 //! Live-converter sandbox qualification for URL-import
 //! conversion (`import_url` with `convert: true`).
 //!

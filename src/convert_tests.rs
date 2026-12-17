@@ -24,6 +24,7 @@ pub(super) fn test_dir(tag: &str) -> PathBuf {
     dir
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn limits(timeout_ms: u64, max_output: usize) -> ConvertLimits {
     ConvertLimits {
         timeout: Duration::from_millis(timeout_ms),
@@ -57,7 +58,7 @@ async fn absent_explicit_path_is_spawn_failed() {
     let err = convert_html(
         "<p>x</p>",
         program.to_str().expect("utf8 path"),
-        &limits(1000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("absent explicit path must fail");
@@ -134,7 +135,7 @@ async fn shebangless_bare_name_fails_spawn_not_shell() {
         "<p>x</p>",
         "pandoc",
         Some(dir.as_os_str()),
-        &limits(5000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("shebang-less candidate must not shell-execute");
@@ -157,7 +158,7 @@ async fn missing_interpreter_is_spawn_failed_not_missing() {
         "<p>x</p>",
         "pandoc",
         Some(dir.as_os_str()),
-        &limits(5000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("missing interpreter must fail spawn");
@@ -177,7 +178,7 @@ async fn non_executable_program_is_spawn_failed() {
     let err = convert_html(
         "<p>x</p>",
         program.to_str().expect("utf8 path"),
-        &limits(1000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("non-executable program must fail");
@@ -206,7 +207,7 @@ async fn malformed_magic_candidate_fails_spawn_not_shell() {
         "<p>x</p>",
         "pandoc",
         Some(dir.as_os_str()),
-        &limits(5000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("malformed candidate must not shell-execute");
@@ -228,7 +229,7 @@ async fn macos_conversion_fails_closed_before_spawn() {
     let err = convert_html(
         "<p>x</p>",
         program.to_str().expect("utf8 path"),
-        &limits(5000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("macOS conversion fails closed");
@@ -238,6 +239,25 @@ async fn macos_conversion_fails_closed_before_spawn() {
         "macOS platform refusal happens before any spawn"
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
+#[test]
+fn glibc_version_posture() {
+    for (s, expected) in [
+        ("2.23", false),
+        ("2.24", true),
+        ("2.35", true),
+        ("3.0", true),
+        ("2.9", false),
+    ] {
+        let supported = parse_glibc_version(s)
+            .is_some_and(|(maj, min)| glibc_version_supported(maj, min));
+        assert_eq!(supported, expected, "glibc {s}");
+    }
+    assert_eq!(parse_glibc_version("garbage"), None);
+    assert_eq!(parse_glibc_version("2"), None);
+    assert_eq!(parse_glibc_version(""), None);
 }
 
 #[cfg(unix)]
@@ -286,7 +306,7 @@ async fn empty_component_resolves_absolute_and_refuses_shell() {
         "<p>x</p>",
         &probe_name,
         Some(path_os),
-        &limits(5000, 1024),
+        &ConvertLimits::default(),
     )
     .await
     .expect_err("shebang-less cwd candidate must not shell-execute");
@@ -461,7 +481,7 @@ async fn early_zero_exit_converts_without_reading_input() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn pid_exited(pid: i32) -> bool {
     if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
         if let Some(idx) = stat.rfind(')') {
@@ -477,7 +497,7 @@ fn pid_exited(pid: i32) -> bool {
         && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 async fn wait_pid_exited(pid: i32, budget: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + budget;
     loop {

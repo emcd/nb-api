@@ -34,7 +34,11 @@ consumers that need JSON Schema generation (e.g., MCP tool parameters).
 
 Runtime: Git (library git ops shell out with env scrubbing; no
 `nb` subprocess runs in production paths), plus pandoc (2.15 or
-later) only for callers requesting `import_url` conversion. The `nb` CLI
+later) only for callers requesting `import_url` conversion.
+Conversion is unsupported on macOS and on Linux with glibc
+below 2.24 (typed `spawn_failed` refusal before spawn): those
+platform launch paths cannot guarantee direct no-shell
+execution. The `nb` CLI
 (7.24.0) is needed only to run the retained true-oracle test
 harness — library consumers do not install it:
 
@@ -173,7 +177,7 @@ post-write selector derivation for cross-process safety.
 |--------|-------------|
 | `add_bookmark` | Save a URL as a bookmark |
 | `import_note` | Import a local file as a note (path-typed source, file-only, no `convert`) |
-| `import_url` | Import an `http`/`https` URL as a note behind the `access_network` opt-in; `convert: true` transforms fetched HTML to Markdown via sandboxed `pandoc` (2.15+) when available |
+| `import_url` | Import an `http`/`https` URL as a note behind the `access_network` opt-in; `convert: true` transforms fetched HTML to Markdown via sandboxed `pandoc` (2.15+) when available (unsupported on macOS / pre-2.24 glibc) |
 | `add_folder` | Create a folder |
 | `show_notebook_status` | Show notebook status (native git porcelain) |
 | `show_notebook_path` | Get the filesystem path for a notebook |

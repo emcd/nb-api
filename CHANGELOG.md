@@ -21,7 +21,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   10 MiB converted-output cap) and commits through the
   identical admission/collision pipeline; the destination
   name is unchanged (a derived `page.html` holds Markdown,
-  matching `nb`). `convert: false` is byte-identical to
+  matching `nb`). Conversion is unsupported on macOS and on
+  Linux with glibc below 2.24 — both refuse `spawn_failed`
+  before spawn because their launch paths cannot guarantee
+  direct no-shell execution. `convert: false` is
+  byte-identical to
   0.5.1 behavior, and file import (`import_note`) remains
   verbatim-only. The `pandoc` executable itself is trusted
   host software: sandboxing confines what fetched content

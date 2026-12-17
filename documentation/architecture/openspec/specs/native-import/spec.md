@@ -333,12 +333,17 @@ absolute paths, so no launch through it can guarantee direct
 no-shell execution (malformed or window-replaced files
 included); conversion is unsupported there pending a
 documented direct-launch implementation, a deliberate
-platform support limitation. Approving a URL for fetch SHALL
-NOT be treated as approving converter-side retrieval, which
-never occurs. The `pandoc` executable itself
+platform support limitation. On Linux with glibc below 2.24,
+conversion SHALL likewise refuse `spawn_failed` before spawn:
+the spawner falls back to fork/`execvp` there, whose ENOEXEC
+handling shell-dispatches even absolute paths; glibc 2.24+
+and non-glibc libcs launch directly. Approving a URL for
+fetch SHALL NOT be treated as approving converter-side
+retrieval, which never occurs. The `pandoc` executable itself
 is trusted host software: the sandbox confines what fetched
 content can make it do, not the binary. When `pandoc` is
-absent from `PATH`, the system SHALL refuse with
+absent from `PATH` on a platform that resolves a converter
+(non-macOS), the system SHALL refuse with
 `NbError::ConvertFailed` (category `pandoc_missing`) and
 create nothing. The conversion decision SHALL be made solely
 by the caller's `convert` flag: `Content-Type` and URL
@@ -384,8 +389,9 @@ filename extension SHALL NOT be consulted.
 
 #### Scenario: Missing pandoc refuses typed and pure
 
-- **WHEN** `convert` is `true` and no `pandoc` executable
-  resolves on `PATH`
+- **WHEN** `convert` is `true`, the platform resolves a
+  converter (non-macOS), and no `pandoc` executable resolves
+  on `PATH`
 - **THEN** the system SHALL return `ConvertFailed` with reason
   `pandoc_missing`, and SHALL create no note, no index edit, no
   commit, and — when the target notebook was missing — no
@@ -393,10 +399,20 @@ filename extension SHALL NOT be consulted.
 
 #### Scenario: macOS conversion refuses before spawn
 
-- **WHEN** the platform is macOS and `convert` is `true`
+- **WHEN** the platform is macOS, `convert` is `true`, and the
+  import has passed the access-network, destination, and
+  UTF-8 admission gates
 - **THEN** the system SHALL return `ConvertFailed` with reason
   `spawn_failed` before any converter resolution or spawn, and
   SHALL create nothing
+
+#### Scenario: Old-glibc Linux conversion refuses before spawn
+
+- **WHEN** the platform is Linux with glibc below 2.24,
+  `convert` is `true`, and the import has passed the
+  access-network, destination, and UTF-8 admission gates
+- **THEN** the system SHALL return `ConvertFailed` with reason
+  `spawn_failed` before spawn, and SHALL create nothing
 
 #### Scenario: Unconverted path is unchanged
 
