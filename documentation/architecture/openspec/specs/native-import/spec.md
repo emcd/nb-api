@@ -334,10 +334,12 @@ no-shell execution (malformed or window-replaced files
 included); conversion is unsupported there pending a
 documented direct-launch implementation, a deliberate
 platform support limitation. On Linux with glibc below 2.24,
-conversion SHALL likewise refuse `spawn_failed` before spawn:
-the spawner falls back to fork/`execvp` there, whose ENOEXEC
-handling shell-dispatches even absolute paths; glibc 2.24+
-and non-glibc libcs launch directly. Approving a URL for
+a resolved converter SHALL likewise refuse `spawn_failed`
+before spawn (after resolution, so a missing converter still
+reports `pandoc_missing`): the spawner falls back to
+fork/`execvp` there, whose ENOEXEC handling
+shell-dispatches even absolute paths; glibc 2.24+ and
+non-glibc libcs launch directly. Approving a URL for
 fetch SHALL NOT be treated as approving converter-side
 retrieval, which never occurs. The `pandoc` executable itself
 is trusted host software: the sandbox confines what fetched
@@ -409,8 +411,9 @@ filename extension SHALL NOT be consulted.
 #### Scenario: Old-glibc Linux conversion refuses before spawn
 
 - **WHEN** the platform is Linux with glibc below 2.24,
-  `convert` is `true`, and the import has passed the
-  access-network, destination, and UTF-8 admission gates
+  `convert` is `true`, a converter resolves on `PATH`, and
+  the import has passed the access-network, destination, and
+  UTF-8 admission gates
 - **THEN** the system SHALL return `ConvertFailed` with reason
   `spawn_failed` before spawn, and SHALL create nothing
 

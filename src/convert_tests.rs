@@ -69,7 +69,7 @@ async fn absent_explicit_path_is_spawn_failed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn bare_name_without_candidate_is_pandoc_missing() {
     let _serial = SERIAL.lock().await;
