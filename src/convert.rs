@@ -121,26 +121,31 @@ fn is_executable_file(path: &Path) -> bool {
 /// returned as an absolute path — empty `PATH` components and
 /// relative entries resolve against the current directory and
 /// are absolutized, so a relative or empty component can never
-/// reintroduce bare-name launch. Accepted candidates must
-/// also pass the launchable-magic screen
-/// ([`has_launchable_magic`]); present-but-unlaunchable files
-/// are skipped (search continues) and reported only when no
-/// launchable candidate exists anywhere on the path. On
-/// Windows the only candidate forms are `.EXE` (the name
-/// itself when already `.exe`-suffixed): `.BAT`/`.CMD`
-/// candidates are deliberately excluded because the platform
-/// spawner dispatches batch files through `cmd.exe` even on
-/// direct-path launch, which would break the no-shell
-/// guarantee.
+/// reintroduce bare-name launch. On Windows the only
+/// candidate forms are `.EXE` (the name itself when already
+/// `.exe`-suffixed): `.BAT`/`.CMD` candidates are deliberately
+/// excluded because the platform spawner dispatches batch
+/// files through `cmd.exe` even on direct-path launch, which
+/// would break the no-shell guarantee.
+///
+/// Format screening by prefix magic was considered and
+/// rejected: it cannot make the no-shell contract true on
+/// platforms whose spawner dispatches a shell on `ENOEXEC`
+/// (macOS, observed in hosted qualification — malformed or
+/// wrong-platform files with accepted magic, and files
+/// replaced between inspection and launch, still reach the
+/// fallback). macOS conversion therefore fails closed at the
+/// launch boundary instead (see [`convert_html_on_path`]);
+/// on other platforms direct-path launch of an unlaunchable
+/// file fails the spawn typed `spawn_failed` with no shell
+/// involvement (pinned on Linux).
 pub(super) fn resolve_on_path(
     name: &str,
     path_var: Option<&OsStr>,
-) -> ResolveOutcome {
-    let Some(path_var) = (match path_var {
-        Some(v) => Some(v.to_os_string()),
-        None => std::env::var_os("PATH"),
-    }) else {
-        return ResolveOutcome::NotFound;
+) -> Option<PathBuf> {
+    let path_var = match path_var {
+        Some(v) => v.to_os_string(),
+        None => std::env::var_os("PATH")?,
     };
     let candidates: Vec<String> = {
         #[cfg(windows)]
@@ -156,28 +161,17 @@ pub(super) fn resolve_on_path(
             vec![name.to_string()]
         }
     };
-    let mut saw_unlaunchable = false;
     for dir in std::env::split_paths(&path_var) {
         for candidate in &candidates {
             let path = dir.join(candidate);
-            if !is_executable_file(&path) {
-                continue;
+            if is_executable_file(&path)
+                && let Ok(abs) = std::path::absolute(&path)
+            {
+                return Some(abs);
             }
-            if !has_launchable_magic(&path) {
-                saw_unlaunchable = true;
-                continue;
-            }
-            if let Ok(abs) = std::path::absolute(&path) {
-                return ResolveOutcome::Found(abs);
-            }
-            saw_unlaunchable = true;
         }
     }
-    if saw_unlaunchable {
-        ResolveOutcome::UnlaunchablePresent
-    } else {
-        ResolveOutcome::NotFound
-    }
+    None
 }
 
 /// Whether `program` names a path directly (contains a path
@@ -187,61 +181,6 @@ pub(super) fn resolve_on_path(
 /// any spawn failure is `spawn_failed`.
 fn has_path_separator(program: &str) -> bool {
     program.contains('/') || program.contains('\\')
-}
-
-/// Whether the file at `path` begins with a launch-direct
-/// format: a `#!` shebang line, or a known executable binary
-/// magic (ELF, Mach-O including fat binaries, PE `MZ`).
-/// Screening by magic closes the remaining spawner shell
-/// fallback: on macOS the platform launch path shell-executes
-/// even absolute shebang-less executable files (observed in
-/// hosted qualification), so absolutizing alone does not
-/// guarantee no-shell launch there. Files failing the screen
-/// are never handed to the spawner.
-fn has_launchable_magic(path: &Path) -> bool {
-    use std::io::Read as _;
-    let Ok(mut f) = fs::File::open(path) else {
-        return false;
-    };
-    let mut magic = [0u8; 4];
-    let mut filled = 0;
-    while filled < magic.len() {
-        match f.read(&mut magic[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(_) => return false,
-        }
-    }
-    let m = &magic[..filled];
-    if m.len() >= 2 && &m[..2] == b"#!" {
-        return true;
-    }
-    if m.len() < 4 {
-        return false;
-    }
-    matches!(
-        m,
-        [0x7f, b'E', b'L', b'F'] // ELF
-        | [0xfe, 0xed, 0xfa, 0xce] // Mach-O 32-bit BE
-        | [0xfe, 0xed, 0xfa, 0xcf] // Mach-O 64-bit BE
-        | [0xce, 0xfa, 0xed, 0xfe] // Mach-O 32-bit LE
-        | [0xcf, 0xfa, 0xed, 0xfe] // Mach-O 64-bit LE
-        | [0xca, 0xfe, 0xba, 0xbe] // Mach-O fat BE
-        | [0xbe, 0xba, 0xfe, 0xca] // Mach-O fat LE
-        | [b'M', b'Z', ..] // PE/DOS
-    )
-}
-
-/// Outcome of [`resolve_on_path`].
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum ResolveOutcome {
-    /// A launchable executable candidate, as an absolute path.
-    Found(PathBuf),
-    /// No candidate file exists on the search path.
-    NotFound,
-    /// Candidate file(s) exist but none is launchable (wrong
-    /// format for direct launch, e.g. shebang-less text).
-    UnlaunchablePresent,
 }
 
 /// Requests termination of the child and performs a bounded
@@ -291,18 +230,40 @@ pub(super) async fn convert_html_on_path(
     path_var: Option<&OsStr>,
     limits: &ConvertLimits,
 ) -> Result<String, NbError> {
+    // Fail closed on macOS: its libc spawn paths dispatch a
+    // shell on ENOEXEC even for absolute paths (observed in
+    // hosted qualification), so no launch through the platform
+    // spawner can guarantee the no-shell contract there —
+    // including for malformed files carrying accepted magic
+    // and files replaced between inspection and launch.
+    // Conversion is unsupported on macOS pending a documented
+    // direct-launch (fork/execve) implementation; the refusal
+    // happens before resolution and spawn, with nothing
+    // created. Reviewed support limitation (see the
+    // native-import specification).
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (input, program, path_var, limits);
+        return Err(convert_failed(CAT_SPAWN_FAILED));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        convert_html_inner(input, program, path_var, limits).await
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn convert_html_inner(
+    input: &str,
+    program: &str,
+    path_var: Option<&OsStr>,
+    limits: &ConvertLimits,
+) -> Result<String, NbError> {
     let resolved: PathBuf = if has_path_separator(program) {
         PathBuf::from(program)
     } else {
-        match resolve_on_path(program, path_var) {
-            ResolveOutcome::Found(p) => p,
-            ResolveOutcome::NotFound => {
-                return Err(convert_failed(CAT_PANDOC_MISSING));
-            },
-            ResolveOutcome::UnlaunchablePresent => {
-                return Err(convert_failed(CAT_SPAWN_FAILED));
-            },
-        }
+        resolve_on_path(program, path_var)
+            .ok_or_else(|| convert_failed(CAT_PANDOC_MISSING))?
     };
     let mut cmd = Command::new(&resolved);
     cmd.args(CONVERT_ARGS)

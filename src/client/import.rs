@@ -170,7 +170,11 @@ impl NbClient {
     /// software. Conversion is bounded (one 30-second deadline,
     /// 10 MiB converted-output cap) and fails typed and
     /// sanitized via [`NbError::ConvertFailed`]; a failed
-    /// conversion creates nothing. Destination naming is
+    /// conversion creates nothing. On macOS conversion
+    /// refuses `spawn_failed` before any spawn: the platform
+    /// spawner cannot guarantee direct no-shell launch there,
+    /// so conversion is unsupported on that platform pending
+    /// a direct-launch implementation. Destination naming is
     /// unchanged by conversion (a derived `page.html` holds
     /// Markdown, matching `nb`). `convert: false` imports
     /// fetched bytes verbatim, byte-identical to the

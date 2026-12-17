@@ -326,9 +326,16 @@ sandboxing is a deliberate divergence from `nb`, which
 converts unsandboxed. Builds without sandbox support SHALL
 fail closed (nonzero exit mapped per Bounded, sanitized
 conversion execution) and SHALL NOT be retried unsandboxed;
-no caller input SHALL disable sandboxing. Approving a URL for
-fetch SHALL NOT be treated as approving converter-side
-retrieval, which never occurs. The `pandoc` executable itself
+no caller input SHALL disable sandboxing. On macOS,
+conversion SHALL refuse before any spawn with `spawn_failed`:
+the platform spawner dispatches a shell on ENOEXEC even for
+absolute paths, so no launch through it can guarantee direct
+no-shell execution (malformed or window-replaced files
+included); conversion is unsupported there pending a
+documented direct-launch implementation, a deliberate
+platform support limitation. Approving a URL for fetch SHALL
+NOT be treated as approving converter-side retrieval, which
+never occurs. The `pandoc` executable itself
 is trusted host software: the sandbox confines what fetched
 content can make it do, not the binary. When `pandoc` is
 absent from `PATH`, the system SHALL refuse with
@@ -383,6 +390,13 @@ filename extension SHALL NOT be consulted.
   `pandoc_missing`, and SHALL create no note, no index edit, no
   commit, and — when the target notebook was missing — no
   notebook
+
+#### Scenario: macOS conversion refuses before spawn
+
+- **WHEN** the platform is macOS and `convert` is `true`
+- **THEN** the system SHALL return `ConvertFailed` with reason
+  `spawn_failed` before any converter resolution or spawn, and
+  SHALL create nothing
 
 #### Scenario: Unconverted path is unchanged
 

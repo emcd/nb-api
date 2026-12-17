@@ -167,7 +167,9 @@ pub enum NbError {
     /// cap). Diagnostics are fixed sanitized categories only:
     /// `reason` is one of `pandoc_missing` (executable
     /// resolution absence only), `spawn_failed` (any other
-    /// spawn IO error), `pandoc_failed` (nonzero converter
+    /// spawn IO error, including the documented macOS platform
+    /// refusal where conversion fails closed before spawn),
+    /// `pandoc_failed` (nonzero converter
     /// exit), `pipe_failed` (stdin/stdout/wait IO errors not
     /// explained by the child's exit), `timeout` (deadline
     /// expiry), `invalid_utf8` (non-UTF-8 converter stdout),

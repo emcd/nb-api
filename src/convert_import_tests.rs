@@ -100,7 +100,7 @@ fn tree_snapshot(root: &Path) -> (String, Vec<u8>) {
     )
 }
 
-#[cfg(all(feature = "testing", unix))]
+#[cfg(all(feature = "testing", unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn converted_import_commits_stub_markdown() {
     let _serial = SERIAL.lock().await;
@@ -176,7 +176,7 @@ async fn converted_import_commits_stub_markdown() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "testing")]
+#[cfg(all(feature = "testing", not(target_os = "macos")))]
 #[tokio::test]
 async fn missing_program_conversion_is_pure() {
     let _serial = SERIAL.lock().await;
@@ -363,7 +363,7 @@ async fn opted_out_convert_spawns_nothing() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(feature = "testing", unix))]
+#[cfg(all(feature = "testing", unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn converted_override_wins_and_collision_is_hard() {
     let _serial = SERIAL.lock().await;
@@ -443,6 +443,60 @@ async fn converted_override_wins_and_collision_is_hard() {
     assert!(
         matches!(result, Err(NbError::PathCollision { .. })),
         "taken destination collides hard: {result:?}"
+    );
+    assert_eq!(tree_snapshot(&root), before, "HEAD/.index unchanged");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(all(feature = "testing", target_os = "macos"))]
+#[tokio::test]
+async fn macos_import_conversion_fails_closed() {
+    use crate::testing::NbTestEnv;
+    use crate::{Config, NbClient};
+
+    let _serial = SERIAL.lock().await;
+    let env = NbTestEnv::new_hermetic().expect("native fixture");
+    let dir = test_dir("import-macos-closed");
+    let argv_file = dir.join("argv.txt");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat > /dev/null\nprintf 'must not run\\n'\n",
+        argv_file.display()
+    );
+    let program = write_stub(&dir, &body);
+    let program_str = program.to_str().expect("utf8 path").to_string();
+    let root = env.nb_dir().join(env.notebook());
+    let before = tree_snapshot(&root);
+
+    let (port, _hits) = serve_once(b"<html><body>hi</body></html>");
+    let mut client = NbClient::new(&Config {
+        notebook: Some(env.notebook().to_string()),
+        create_notebook: false,
+        allow_top_level_notes: true,
+        access_network: true,
+        ..Config::default()
+    })
+    .expect("client");
+    client.store_root_override = Some(env.nb_dir().to_path_buf());
+    let url = format!("http://127.0.0.1:{port}/page.html");
+    let (result, _done) = client
+        .import_url_seamed(
+            &url,
+            None,
+            None,
+            true,
+            None,
+            &crate::fetch::FetchLimits::default(),
+            ureq::unversioned::resolver::DefaultResolver::default,
+            &ConvertLimits::default(),
+            &program_str,
+            None,
+        )
+        .await;
+    let err = result.expect_err("macOS conversion fails closed");
+    assert_eq!(reason_of(&err), "spawn_failed");
+    assert!(
+        !argv_file.exists(),
+        "platform refusal happens before any spawn"
     );
     assert_eq!(tree_snapshot(&root), before, "HEAD/.index unchanged");
     let _ = fs::remove_dir_all(&dir);

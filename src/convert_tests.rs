@@ -68,6 +68,7 @@ async fn absent_explicit_path_is_spawn_failed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn bare_name_without_candidate_is_pandoc_missing() {
     let _serial = SERIAL.lock().await;
@@ -93,26 +94,18 @@ async fn bare_name_without_candidate_is_pandoc_missing() {
 fn resolve_on_path_finds_only_executable_files() {
     let dir = test_dir("resolve");
     // No candidate yet.
-    assert_eq!(
-        resolve_on_path("pandoc", Some(dir.as_os_str())),
-        ResolveOutcome::NotFound
-    );
+    assert_eq!(resolve_on_path("pandoc", Some(dir.as_os_str())), None);
     // Non-executable file is not a candidate.
     let plain = dir.join("pandoc");
     fs::write(&plain, "text").expect("write plain");
-    assert_eq!(
-        resolve_on_path("pandoc", Some(dir.as_os_str())),
-        ResolveOutcome::NotFound
-    );
-    // Executable file with launchable format resolves absolute.
+    assert_eq!(resolve_on_path("pandoc", Some(dir.as_os_str())), None);
+    // Executable file resolves to its concrete absolute path.
     fs::write(&plain, "#!/bin/sh\nexit 0\n").expect("write executable");
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&plain, fs::Permissions::from_mode(0o755))
         .expect("chmod executable");
-    let resolved = match resolve_on_path("pandoc", Some(dir.as_os_str())) {
-        ResolveOutcome::Found(p) => p,
-        other => panic!("expected Found, got {other:?}"),
-    };
+    let resolved =
+        resolve_on_path("pandoc", Some(dir.as_os_str())).expect("resolves");
     assert_eq!(resolved, dir.join("pandoc"));
     assert!(resolved.is_absolute());
     let _ = fs::remove_dir_all(&dir);
@@ -120,10 +113,7 @@ fn resolve_on_path_finds_only_executable_files() {
     // A directory with the candidate name never resolves.
     let dir2 = test_dir("resolve-dir");
     fs::create_dir(dir2.join("pandoc")).expect("mkdir candidate");
-    assert_eq!(
-        resolve_on_path("pandoc", Some(dir2.as_os_str())),
-        ResolveOutcome::NotFound
-    );
+    assert_eq!(resolve_on_path("pandoc", Some(dir2.as_os_str())), None);
     let _ = fs::remove_dir_all(&dir2);
 }
 
@@ -196,30 +186,83 @@ async fn non_executable_program_is_spawn_failed() {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn malformed_magic_candidate_fails_spawn_not_shell() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("badmagic");
+    // ELF magic followed by shell text: a prefix screen would
+    // wave this through to the spawner (the /192 defect class).
+    // Direct launch must fail spawn_failed with no shell
+    // execution and no passthrough output (on macOS the
+    // platform fail-closed gate refuses before spawn).
+    let program = dir.join("pandoc");
+    let mut bytes = vec![0x7f, b'E', b'L', b'F'];
+    bytes.extend_from_slice(b"\necho passthrough-marker\n");
+    fs::write(&program, bytes).expect("write malformed candidate");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+        .expect("chmod candidate");
+    let err = convert_html_on_path(
+        "<p>x</p>",
+        "pandoc",
+        Some(dir.as_os_str()),
+        &limits(5000, 1024),
+    )
+    .await
+    .expect_err("malformed candidate must not shell-execute");
+    assert_eq!(reason_of(&err), "spawn_failed");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_conversion_fails_closed_before_spawn() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("macos-closed");
+    let argv_file = dir.join("argv.txt");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat > /dev/null\nprintf 'must not run\\n'\n",
+        argv_file.display()
+    );
+    let program = write_stub(&dir, &body);
+    let err = convert_html(
+        "<p>x</p>",
+        program.to_str().expect("utf8 path"),
+        &limits(5000, 1024),
+    )
+    .await
+    .expect_err("macOS conversion fails closed");
+    assert_eq!(reason_of(&err), "spawn_failed");
+    assert!(
+        !argv_file.exists(),
+        "macOS platform refusal happens before any spawn"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
 #[test]
 fn resolve_never_returns_bare_name() {
     for pv in ["", ":", "relative-never-exists-xyz", "/nonexistent-xyz"] {
-        if let ResolveOutcome::Found(p) =
-            resolve_on_path("pandoc", Some(pv.as_ref()))
-        {
+        if let Some(p) = resolve_on_path("pandoc", Some(pv.as_ref())) {
             assert!(p.is_absolute(), "pv={pv:?} resolved bare: {p:?}");
         }
     }
-    if let ResolveOutcome::Found(p) = resolve_on_path("pandoc", None) {
+    if let Some(p) = resolve_on_path("pandoc", None) {
         assert!(p.is_absolute(), "unset PATH resolved bare: {p:?}");
     }
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn empty_component_never_bare_and_refuses_shell() {
+async fn empty_component_resolves_absolute_and_refuses_shell() {
     let _serial = SERIAL.lock().await;
     // Probe planted at the process cwd root under a unique
-    // name; an empty PATH component denotes cwd (POSIX). The
-    // shebang-less probe must never be handed to the spawner
-    // bare (shell fallback on Linux search) nor by absolute
-    // path (observed shell fallback on macOS): the launchable
-    // magic screen refuses it at resolution on every platform.
+    // name; an empty PATH component denotes cwd (POSIX), and
+    // resolution must absolutize it — never return the bare
+    // name to the spawner (which would shell-fallback a
+    // shebang-less file). On macOS the conversion additionally
+    // fails closed before spawn (spawn_failed either way).
     // Cwd-relative fixture is safe under the serial lock and
     // removed on every path below.
     let cwd = std::env::current_dir().expect("cwd");
@@ -232,12 +275,13 @@ async fn empty_component_never_bare_and_refuses_shell() {
     let absent = test_dir("emptyseg-absent");
     let path_var = format!(":{}", absent.display());
     let path_os = std::ffi::OsStr::new(&path_var);
-    assert_eq!(
-        resolve_on_path(&probe_name, Some(path_os)),
-        ResolveOutcome::UnlaunchablePresent,
-        "empty component finds the cwd probe but the magic \
-         screen refuses its shebang-less format"
+    let resolved = resolve_on_path(&probe_name, Some(path_os))
+        .expect("empty component resolves via cwd");
+    assert!(
+        resolved.is_absolute(),
+        "launch path must be absolute: {resolved:?}"
     );
+    assert_eq!(resolved.parent(), Some(cwd.as_path()));
     let err = convert_html_on_path(
         "<p>x</p>",
         &probe_name,
@@ -265,13 +309,11 @@ async fn relative_entry_resolves_absolute() {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&probe, fs::Permissions::from_mode(0o755))
         .expect("chmod probe");
-    let resolved = match resolve_on_path(
+    let resolved = resolve_on_path(
         &probe_name,
         Some(std::ffi::OsStr::new(&rel_dir_name)),
-    ) {
-        ResolveOutcome::Found(p) => p,
-        other => panic!("relative entry must resolve Found, got {other:?}"),
-    };
+    )
+    .expect("relative entry resolves");
     assert!(
         resolved.is_absolute(),
         "relative entry must absolutize: {resolved:?}"
@@ -288,14 +330,12 @@ fn resolve_windows_excludes_batch_candidates() {
     fs::write(dir.join("pandoc.cmd"), "@echo off\r\n").expect("write cmd");
     assert_eq!(
         resolve_on_path("pandoc", Some(dir.as_os_str())),
-        ResolveOutcome::NotFound,
+        None,
         "batch candidates are excluded (cmd.exe dispatch)"
     );
     fs::write(dir.join("pandoc.exe"), b"MZ").expect("write exe");
-    let resolved = match resolve_on_path("pandoc", Some(dir.as_os_str())) {
-        ResolveOutcome::Found(p) => p,
-        other => panic!("exe candidate must resolve Found, got {other:?}"),
-    };
+    let resolved = resolve_on_path("pandoc", Some(dir.as_os_str()))
+        .expect("exe candidate resolves");
     assert!(resolved.is_absolute(), "launch path absolute: {resolved:?}");
     assert!(
         resolved
@@ -307,7 +347,7 @@ fn resolve_windows_excludes_batch_candidates() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn success_records_exact_argv_and_stdin() {
     let _serial = SERIAL.lock().await;
@@ -347,7 +387,7 @@ async fn success_records_exact_argv_and_stdin() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn output_before_input_completes_without_deadlock() {
     let _serial = SERIAL.lock().await;
@@ -371,7 +411,7 @@ async fn output_before_input_completes_without_deadlock() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn early_nonzero_exit_is_pandoc_failed_sanitized() {
     let _serial = SERIAL.lock().await;
@@ -398,7 +438,7 @@ async fn early_nonzero_exit_is_pandoc_failed_sanitized() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn early_zero_exit_converts_without_reading_input() {
     let _serial = SERIAL.lock().await;
@@ -451,7 +491,7 @@ async fn wait_pid_exited(pid: i32, budget: Duration) -> bool {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn hang_times_out_and_child_exits() {
     let _serial = SERIAL.lock().await;
@@ -492,7 +532,7 @@ async fn hang_times_out_and_child_exits() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn caller_cancellation_observed_child_exit() {
     let _serial = SERIAL.lock().await;
@@ -540,7 +580,7 @@ async fn caller_cancellation_observed_child_exit() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn exact_cap_admits_and_cap_plus_one_refuses() {
     let _serial = SERIAL.lock().await;
@@ -559,7 +599,7 @@ async fn exact_cap_admits_and_cap_plus_one_refuses() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn invalid_utf8_stdout_is_sanitized() {
     let _serial = SERIAL.lock().await;
