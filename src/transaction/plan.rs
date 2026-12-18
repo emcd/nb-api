@@ -10,6 +10,31 @@ use super::virtual_tree::normalize_rel;
 
 /// In-memory plan bound to one notebook. Drop discards; no begin/rollback.
 /// The store root is pinned at construction: commit must not re-resolve.
+///
+/// # Examples
+///
+/// A plan stages several operations and commits them as one
+/// checkpoint:
+///
+/// ```no_run
+/// # use nb_api::{Config, NbClient};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// #     tokio::runtime::Runtime::new()?.block_on(async {
+/// let client = NbClient::new(&Config::default())?;
+/// let mut tx = client.transaction(None).await?;
+/// tx.add_note("docs/plan.md", Some("Plan"), "# Plan\n\nFirst draft.\n", &[])?;
+/// tx.add_note(
+///     "docs/notes.md",
+///     Some("Notes"),
+///     "# Notes\n",
+///     &["design".to_string()],
+/// )?;
+/// let outcome = tx.commit().await?;
+/// println!("{} operation(s) committed", outcome.ops.len());
+/// #         Ok::<(), Box<dyn std::error::Error>>(())
+/// #     })
+/// # }
+/// ```
 pub struct Transaction {
     pub(super) notebook: String,
     /// Pinned notebook path: resolved once at build, revalidated

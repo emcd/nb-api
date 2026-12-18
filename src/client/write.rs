@@ -219,6 +219,36 @@ impl NbClient {
     }
 
     /// Replace contiguous body text (one-shot).
+    ///
+    /// The edit applies only when the target's current body
+    /// fingerprint equals `fingerprint`; a concurrent writer
+    /// changing the body first fails the edit typed instead
+    /// of being overwritten.
+    ///
+    /// # Examples
+    ///
+    /// A guarded edit reads the note, then replaces its body
+    /// conditioned on the fingerprint just observed:
+    ///
+    /// ```no_run
+    /// # use nb_api::{Config, NbClient, NoteTarget};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// #     tokio::runtime::Runtime::new()?.block_on(async {
+    /// let client = NbClient::new(&Config::default())?;
+    /// let shown = client.show_note("docs/plan.md", None).await?;
+    /// let outcome = client
+    ///     .replace_note_body(
+    ///         NoteTarget::selector(shown.selector),
+    ///         "# Plan\n\nRevised draft.\n",
+    ///         shown.fingerprint,
+    ///         None,
+    ///     )
+    ///     .await?;
+    /// println!("{:?}", outcome.ops[0].path);
+    /// #         Ok::<(), Box<dyn std::error::Error>>(())
+    /// #     })
+    /// # }
+    /// ```
     pub async fn replace_note_body(
         &self,
         target: NoteTarget,

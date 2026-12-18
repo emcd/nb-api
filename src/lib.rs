@@ -7,12 +7,54 @@
 //! silent fallback, and — only when a caller requests URL-import
 //! conversion — one sandboxed `pandoc` exec; opt-in `EvaluateNbrc` executes caller-selected
 //! rc code, which may launch commands of its own. The `nb` CLI is
-//! needed only for the retained true-oracle test harness (its
-//! dedicated profile lands with the cutover's validation section),
-//! and `~/.nbrc` evaluation is opt-in (`ResolutionMode::EvaluateNbrc`,
+//! needed only for the retained true-oracle test harness, and
+//! `~/.nbrc` evaluation is opt-in (`ResolutionMode::EvaluateNbrc`,
 //! off by default).
 //!
-//! # Windows host precondition (0.5.0)
+//! A minimal flow creates a client, adds a note, and reads it
+//! back:
+//!
+//! ```no_run
+//! # use nb_api::{Config, NbClient};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! #     tokio::runtime::Runtime::new()?.block_on(async {
+//! let config = Config {
+//!     notebook: Some("myproject".to_string()),
+//!     ..Default::default()
+//! };
+//! let client = NbClient::new(&config)?;
+//! let outcome = client
+//!     .add_note(
+//!         Some("My Note"),
+//!         "Note content works fine.",
+//!         &["design".to_string(), "api".to_string()],
+//!         Some("docs"),
+//!         None,
+//!     )
+//!     .await?;
+//! println!("{:?}", outcome.ops[0].path);
+//! #         Ok::<(), Box<dyn std::error::Error>>(())
+//! #     })
+//! # }
+//! ```
+//!
+//! The underlying document model is directly usable for pure
+//! in-memory parsing and fingerprinting:
+//!
+//! ```
+//! use nb_api::{compute_fingerprint, parse, DocumentKind, ParseContext};
+//!
+//! let doc = parse(
+//!     b"# Title\n\nBody text\n",
+//!     ParseContext::Explicit(DocumentKind::Note),
+//! )
+//! .expect("document parses");
+//! assert_eq!(doc.kind(), DocumentKind::Note);
+//! assert_eq!(doc.title_str(), Some(Ok("# Title\n")));
+//! assert!(compute_fingerprint(&doc).to_string().starts_with("b3:"));
+//! ```
+//!
+//! # Windows host precondition
 //!
 //! Production child processes (`git` capture/status probes, one
 //! `date` probe with a silent fallback, and the conditional
@@ -32,7 +74,7 @@
 //! section as nb-api's guarantee: our own stdio hygiene with handle isolation resting on the
 //! host-side serialization above.
 //!
-//! # Concurrency (0.3.0)
+//! # Concurrency
 //!
 //! Notebook-scoped reads and [`Transaction::commit`] are serialized by a
 //! **process-shared**, **in-process** gate registry keyed by the realpath of

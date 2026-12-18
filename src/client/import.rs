@@ -179,6 +179,27 @@ impl NbClient {
     /// Markdown, matching `nb`). `convert: false` imports
     /// fetched bytes verbatim, byte-identical to the
     /// pre-conversion entry point.
+    ///
+    /// # Examples
+    ///
+    /// A converted import opts the client into network access
+    /// and requests HTML-to-Markdown conversion:
+    ///
+    /// ```no_run
+    /// # use nb_api::{Config, NbClient};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// #     tokio::runtime::Runtime::new()?.block_on(async {
+    /// let mut config = Config::default();
+    /// config.access_network = true;
+    /// let client = NbClient::new(&config)?;
+    /// let outcome = client
+    ///     .import_url("https://example.com/page.html", None, None, true, None)
+    ///     .await?;
+    /// println!("{:?}", outcome.ops[0].path);
+    /// #         Ok::<(), Box<dyn std::error::Error>>(())
+    /// #     })
+    /// # }
+    /// ```
     pub async fn import_url(
         &self,
         url: &str,
