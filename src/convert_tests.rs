@@ -24,7 +24,6 @@ pub(super) fn test_dir(tag: &str) -> PathBuf {
     dir
 }
 
-#[cfg(not(target_os = "macos"))]
 pub(super) fn limits(timeout_ms: u64, max_output: usize) -> ConvertLimits {
     ConvertLimits {
         timeout: Duration::from_millis(timeout_ms),
@@ -69,7 +68,6 @@ async fn absent_explicit_path_is_spawn_failed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn bare_name_without_candidate_is_pandoc_missing() {
     let _serial = SERIAL.lock().await;
@@ -126,8 +124,16 @@ async fn shebangless_bare_name_fails_spawn_not_shell() {
     // Executable text file without a shebang: bare-name spawner
     // lookup would shell-fallback it (glibc execvp); library
     // resolution + direct launch must refuse typed instead.
+    // The payload would create a marker file if any shell
+    // interpreted it, so marker absence proves non-execution
+    // beyond the spawn_failed classification alone.
+    let marker = dir.join("shell-ran.marker");
     let program = dir.join("pandoc");
-    fs::write(&program, "echo passthrough-marker\n").expect("write text");
+    fs::write(
+        &program,
+        format!("touch '{}'\necho passthrough-marker\n", marker.display()),
+    )
+    .expect("write text");
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
         .expect("chmod");
@@ -140,6 +146,10 @@ async fn shebangless_bare_name_fails_spawn_not_shell() {
     .await
     .expect_err("shebang-less candidate must not shell-execute");
     assert_eq!(reason_of(&err), "spawn_failed");
+    assert!(
+        !marker.exists(),
+        "shebang-less candidate must never execute as shell"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -193,12 +203,17 @@ async fn malformed_magic_candidate_fails_spawn_not_shell() {
     let dir = test_dir("badmagic");
     // ELF magic followed by shell text: a prefix screen would
     // wave this through to the spawner (the /192 defect class).
-    // Direct launch must fail spawn_failed with no shell
-    // execution and no passthrough output (on macOS the
-    // platform fail-closed gate refuses before spawn).
+    // Direct `execve` launch must fail spawn_failed with no
+    // shell execution and no passthrough output on every
+    // qualified Unix platform (the payload's marker-file touch
+    // proves non-execution).
+    let marker = dir.join("shell-ran.marker");
     let program = dir.join("pandoc");
     let mut bytes = vec![0x7f, b'E', b'L', b'F'];
-    bytes.extend_from_slice(b"\necho passthrough-marker\n");
+    bytes.extend_from_slice(
+        format!("\ntouch '{}'\necho passthrough-marker\n", marker.display())
+            .as_bytes(),
+    );
     fs::write(&program, bytes).expect("write malformed candidate");
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
@@ -212,52 +227,11 @@ async fn malformed_magic_candidate_fails_spawn_not_shell() {
     .await
     .expect_err("malformed candidate must not shell-execute");
     assert_eq!(reason_of(&err), "spawn_failed");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn macos_conversion_fails_closed_before_spawn() {
-    let _serial = SERIAL.lock().await;
-    let dir = test_dir("macos-closed");
-    let argv_file = dir.join("argv.txt");
-    let body = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat > /dev/null\nprintf 'must not run\\n'\n",
-        argv_file.display()
-    );
-    let program = write_stub(&dir, &body);
-    let err = convert_html(
-        "<p>x</p>",
-        program.to_str().expect("utf8 path"),
-        &ConvertLimits::default(),
-    )
-    .await
-    .expect_err("macOS conversion fails closed");
-    assert_eq!(reason_of(&err), "spawn_failed");
     assert!(
-        !argv_file.exists(),
-        "macOS platform refusal happens before any spawn"
+        !marker.exists(),
+        "malformed candidate must never execute as shell"
     );
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
-#[test]
-fn glibc_version_posture() {
-    for (s, expected) in [
-        ("2.23", false),
-        ("2.24", true),
-        ("2.35", true),
-        ("3.0", true),
-        ("2.9", false),
-    ] {
-        let supported = parse_glibc_version(s)
-            .is_some_and(|(maj, min)| glibc_version_supported(maj, min));
-        assert_eq!(supported, expected, "glibc {s}");
-    }
-    assert_eq!(parse_glibc_version("garbage"), None);
-    assert_eq!(parse_glibc_version("2"), None);
-    assert_eq!(parse_glibc_version(""), None);
 }
 
 #[cfg(unix)]
@@ -280,9 +254,9 @@ async fn empty_component_resolves_absolute_and_refuses_shell() {
     // Probe planted at the process cwd root under a unique
     // name; an empty PATH component denotes cwd (POSIX), and
     // resolution must absolutize it — never return the bare
-    // name to the spawner (which would shell-fallback a
-    // shebang-less file). On macOS the conversion additionally
-    // fails closed before spawn (spawn_failed either way).
+    // name to a spawner lookup (which would shell-fallback a
+    // shebang-less file). Direct execve launch of the resolved
+    // shebang-less candidate refuses spawn_failed.
     // Cwd-relative fixture is safe under the serial lock and
     // removed on every path below.
     let cwd = std::env::current_dir().expect("cwd");
@@ -367,7 +341,7 @@ fn resolve_windows_excludes_batch_candidates() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn success_records_exact_argv_and_stdin() {
     let _serial = SERIAL.lock().await;
@@ -407,7 +381,7 @@ async fn success_records_exact_argv_and_stdin() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn output_before_input_completes_without_deadlock() {
     let _serial = SERIAL.lock().await;
@@ -431,7 +405,7 @@ async fn output_before_input_completes_without_deadlock() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn early_nonzero_exit_is_pandoc_failed_sanitized() {
     let _serial = SERIAL.lock().await;
@@ -458,7 +432,7 @@ async fn early_nonzero_exit_is_pandoc_failed_sanitized() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn early_zero_exit_converts_without_reading_input() {
     let _serial = SERIAL.lock().await;
@@ -481,8 +455,8 @@ async fn early_zero_exit_converts_without_reading_input() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-fn pid_exited(pid: i32) -> bool {
+#[cfg(unix)]
+pub(super) fn pid_exited(pid: i32) -> bool {
     if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
         if let Some(idx) = stat.rfind(')') {
             let rest = stat[idx + 1..].trim_start();
@@ -497,8 +471,8 @@ fn pid_exited(pid: i32) -> bool {
         && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-async fn wait_pid_exited(pid: i32, budget: Duration) -> bool {
+#[cfg(unix)]
+pub(super) async fn wait_pid_exited(pid: i32, budget: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + budget;
     loop {
         if pid_exited(pid) {
@@ -511,7 +485,7 @@ async fn wait_pid_exited(pid: i32, budget: Duration) -> bool {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn hang_times_out_and_child_exits() {
     let _serial = SERIAL.lock().await;
@@ -552,7 +526,7 @@ async fn hang_times_out_and_child_exits() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn caller_cancellation_observed_child_exit() {
     let _serial = SERIAL.lock().await;
@@ -600,7 +574,7 @@ async fn caller_cancellation_observed_child_exit() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn exact_cap_admits_and_cap_plus_one_refuses() {
     let _serial = SERIAL.lock().await;
@@ -619,7 +593,7 @@ async fn exact_cap_admits_and_cap_plus_one_refuses() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[tokio::test]
 async fn invalid_utf8_stdout_is_sanitized() {
     let _serial = SERIAL.lock().await;
@@ -635,4 +609,39 @@ async fn invalid_utf8_stdout_is_sanitized() {
     .expect_err("non-UTF-8 stdout must fail");
     assert_eq!(reason_of(&err), "invalid_utf8");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn launch_watch_classification_table() {
+    // Clean EOF confirms exec.
+    let mut watch = LaunchWatch::new();
+    assert_eq!(watch.verdict(), LaunchVerdict::Pending);
+    watch.feed_eof();
+    assert_eq!(watch.verdict(), LaunchVerdict::Confirmed);
+    assert!(!watch.frame_present());
+
+    // Complete frame latches launch failure.
+    let mut watch = LaunchWatch::new();
+    watch.feed(&[2, 0, 0, 0]);
+    assert_eq!(watch.verdict(), LaunchVerdict::Failed);
+    assert!(watch.frame_present());
+
+    // Partial frame is pending mid-drive but present at the
+    // terminal drain (spawn_failed precedence).
+    let mut watch = LaunchWatch::new();
+    watch.feed(&[2, 0]);
+    assert_eq!(watch.verdict(), LaunchVerdict::Pending);
+    assert!(watch.frame_present());
+    watch.feed_eof();
+    assert!(watch.frame_present());
+
+    // Protocol error latches failure.
+    let mut watch = LaunchWatch::new();
+    watch.feed_error();
+    assert_eq!(watch.verdict(), LaunchVerdict::Failed);
+
+    // Overfeeding caps at the 4-byte frame.
+    let mut watch = LaunchWatch::new();
+    watch.feed(&[0u8; 16]);
+    assert_eq!(watch.frame_len(), 4);
 }

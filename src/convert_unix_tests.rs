@@ -1,0 +1,507 @@
+//! Unix direct-launch boundary pins, split from
+//! `convert_tests` for the line-count gate: spawn
+//! ownership, the concurrent handshake, the pre-exec signal
+//! protocol, descriptor staging, and creation-strategy
+//! coverage.
+
+use super::convert_unix::{SCAN_BOUND, create_pipe_pair, prepare_spawn};
+use super::tests::{
+    SERIAL, limits, reason_of, test_dir, wait_pid_exited, write_stub,
+};
+use super::*;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::Duration;
+
+#[cfg(unix)]
+#[test]
+fn scan_bound_matches_documented_coverage() {
+    #[cfg(all(
+        target_os = "linux",
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "mips32r6",
+            target_arch = "mips64r6"
+        ))
+    ))]
+    assert_eq!(SCAN_BOUND, Some(65));
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "mips32r6",
+            target_arch = "mips64r6"
+        )
+    ))]
+    assert_eq!(SCAN_BOUND, Some(129));
+    #[cfg(target_os = "android")]
+    {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(SCAN_BOUND, Some(65));
+        #[cfg(not(target_pointer_width = "64"))]
+        assert_eq!(SCAN_BOUND, None);
+    }
+    #[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
+    assert_eq!(SCAN_BOUND, Some(129));
+    #[cfg(target_os = "openbsd")]
+    assert_eq!(SCAN_BOUND, Some(33));
+    #[cfg(target_os = "macos")]
+    assert_eq!(SCAN_BOUND, Some(32));
+}
+
+#[cfg(unix)]
+#[test]
+fn prepared_fds_are_cloexec_and_staged() {
+    let prep = prepare_spawn(Path::new("/bin/true")).expect("prepare");
+    for fd in prep.fds {
+        assert!(fd >= 3, "prepared fd {fd} must be staged above stdio");
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        assert!(
+            flags >= 0 && flags & libc::FD_CLOEXEC != 0,
+            "fd {fd} must carry FD_CLOEXEC (flags {flags})"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_stdio_preparation_stages_fds() {
+    use std::os::fd::AsRawFd;
+    let (report_r, report_w) = create_pipe_pair().expect("report pipe pair");
+    let (rr, rw) = (report_r.as_raw_fd(), report_w.as_raw_fd());
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork for staging probe");
+    if pid == 0 {
+        unsafe {
+            libc::close(0);
+            libc::close(1);
+            libc::close(2);
+            let code = match prepare_spawn(Path::new("/bin/true")) {
+                Ok(prep) => {
+                    let byte = if prep.fds.iter().all(|fd| *fd >= 3) {
+                        1u8
+                    } else {
+                        2u8
+                    };
+                    libc::write(rw, [byte].as_ptr().cast(), 1);
+                    0
+                },
+                Err(_) => {
+                    libc::write(rw, [3u8].as_ptr().cast(), 1);
+                    4
+                },
+            };
+            libc::_exit(code);
+        }
+    }
+    drop(report_w);
+    // Bounded read of the report byte (watchdog via poll so a
+    // wedged child fails the test instead of hanging it).
+    let mut byte = [0u8; 1];
+    let polled = unsafe {
+        let mut pfd = libc::pollfd {
+            fd: rr,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        libc::poll(&mut pfd, 1, 5000)
+    };
+    if polled <= 0 {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    let nread = if polled > 0 {
+        unsafe { libc::read(rr, byte.as_mut_ptr().cast(), 1) }
+    } else {
+        -1
+    };
+    drop(report_r);
+    let mut status: libc::c_int = 0;
+    loop {
+        let rc = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if rc == pid {
+            break;
+        }
+        assert!(rc < 0, "waitpid for staging child");
+        assert_ne!(
+            std::io::Error::last_os_error().kind(),
+            std::io::ErrorKind::Interrupted,
+            "waitpid interrupted unexpectedly"
+        );
+    }
+    assert_eq!(nread, 1, "staging child must report a byte");
+    assert_eq!(byte[0], 1, "every prepared fd staged >= 3");
+    assert!(
+        libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+        "staging child exit status {status}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn withheld_errpipe_eof_conversion_completes() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("withheld-eof");
+    // Output-before-input at >pipe-buffer scale in both
+    // directions: the concurrent handshake must not gate the
+    // data plane on errpipe EOF (the seam retains a writer
+    // dup in the parent past child exit).
+    let body = "#!/bin/sh\nhead -c 204800 /dev/zero | tr '\\0' 'b'\ncat > /dev/null\n";
+    let program = write_stub(&dir, body);
+    let input = "a".repeat(204800);
+    let seam = SpawnSeam {
+        withhold_errpipe_eof: true,
+        ..SpawnSeam::default()
+    };
+    let out = tokio::time::timeout(
+        Duration::from_secs(15),
+        convert_html_seamed(
+            &input,
+            program.to_str().expect("utf8 path"),
+            None,
+            &limits(10000, 1024 * 1024),
+            seam,
+        ),
+    )
+    .await
+    .expect("watchdog: withheld-EOF conversion deadlocked")
+    .expect("withheld-EOF conversion completes");
+    assert_eq!(out.len(), 204800);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn retained_stdin_writer_times_out_bounded() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("retained-stdin");
+    let pid_file = dir.join("pid.txt");
+    let body =
+        format!("#!/bin/sh\necho $$ > '{}'\nexec cat\n", pid_file.display());
+    let program = write_stub(&dir, &body);
+    // The seam retains a dup of the stdin write end in the
+    // parent past the drive's own close, so the converter
+    // never sees EOF (an H2-violating fork-retained copy):
+    // the conversion must surface bounded `timeout`, not hang.
+    let seam = SpawnSeam {
+        retain_stdin_writer: true,
+        ..SpawnSeam::default()
+    };
+    let started = tokio::time::Instant::now();
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        convert_html_seamed(
+            "<p>x</p>",
+            program.to_str().expect("utf8 path"),
+            None,
+            &limits(400, 1024),
+            seam,
+        ),
+    )
+    .await
+    .expect("watchdog: retained-writer conversion hung")
+    .expect_err("retained stdin writer must deny EOF");
+    assert_eq!(reason_of(&err), "timeout");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "retained-writer timeout must stay bounded: {:?}",
+        started.elapsed()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn git_env_never_reaches_converter() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("gitenv");
+    let body = "#!/bin/sh\nprintf '%s\n' \"${GIT_DIR:-absent}\"\n";
+    let program = write_stub(&dir, body);
+    let prior = std::env::var_os("GIT_DIR");
+    unsafe { std::env::set_var("GIT_DIR", "/poison") };
+    let result = convert_html(
+        "<p>x</p>",
+        program.to_str().expect("utf8 path"),
+        &limits(5000, 1024),
+    )
+    .await;
+    unsafe {
+        match &prior {
+            Some(value) => std::env::set_var("GIT_DIR", value),
+            None => std::env::remove_var("GIT_DIR"),
+        }
+    }
+    let out = result.expect("env-probe conversion succeeds");
+    assert_eq!(out, "absent\n", "GIT_* must be scrubbed from converter env");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reaped_unobserved_exit_suppresses_kill_requests() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("reaped-unobserved");
+    let pid_file = dir.join("pid.txt");
+    let body =
+        format!("#!/bin/sh\necho $$ > '{}'\nexit 0\n", pid_file.display());
+    let program = write_stub(&dir, &body);
+    let spawned =
+        spawn_convert(&program, &limits(5000, 1024), SpawnSeam::default())
+            .expect("spawn immediate-exit stub");
+    // Synchronize on reaper completion (exit reaped, still
+    // unobserved by any wait), then drop: the completion flag
+    // must suppress any kill request deterministically.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !spawned.child.completion() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "reaper must report completion"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .expect("pid record")
+        .trim()
+        .parse()
+        .expect("pid parses");
+    assert!(
+        wait_pid_exited(pid, Duration::from_secs(5)).await,
+        "reaped pid {pid} must be gone"
+    );
+    assert_eq!(
+        spawned.child.kill_requests(),
+        0,
+        "no kill request may be issued after reap completion"
+    );
+    drop(spawned);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn running_child_cancellation_still_requests_kill() {
+    let _serial = SERIAL.lock().await;
+    let dir = test_dir("running-cancel");
+    let pid_file = dir.join("pid.txt");
+    let body = format!(
+        "#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n",
+        pid_file.display()
+    );
+    let program = write_stub(&dir, &body);
+    let mut spawned =
+        spawn_convert(&program, &limits(5000, 1024), SpawnSeam::default())
+            .expect("spawn hanging stub");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !pid_file.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "stub must record its pid"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .expect("pid record")
+        .trim()
+        .parse()
+        .expect("pid parses");
+    assert!(
+        !spawned.child.completion(),
+        "running child must not report completion"
+    );
+    spawned.child.kill();
+    assert_eq!(
+        spawned.child.kill_requests(),
+        1,
+        "cancellation of a live child must still request kill"
+    );
+    assert_eq!(
+        spawned.child.wait().await,
+        WaitOutcome::Failure,
+        "SIGKILLed child classifies by signal death"
+    );
+    assert!(
+        wait_pid_exited(pid, Duration::from_secs(5)).await,
+        "killed pid {pid} must be observed exited"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn overlapping_conversions_complete_concurrently() {
+    // No serial lock: explicit stub paths, no process-global
+    // mutation. Exercises overlapping spawn windows (internal
+    // serialization on the non-atomic branch).
+    let dir1 = test_dir("overlap1");
+    let dir2 = test_dir("overlap2");
+    let p1 =
+        write_stub(&dir1, "#!/bin/sh\ncat > /dev/null\nprintf 'one\\n'\n");
+    let p2 =
+        write_stub(&dir2, "#!/bin/sh\ncat > /dev/null\nprintf 'two\\n'\n");
+    let lim = limits(5000, 1024);
+    let (r1, r2) = tokio::join!(
+        convert_html("<p>a</p>", p1.to_str().expect("utf8 path"), &lim),
+        convert_html("<p>b</p>", p2.to_str().expect("utf8 path"), &lim),
+    );
+    assert_eq!(r1.expect("first conversion"), "one\n");
+    assert_eq!(r2.expect("second conversion"), "two\n");
+    let _ = fs::remove_dir_all(&dir1);
+    let _ = fs::remove_dir_all(&dir2);
+}
+
+#[cfg(unix)]
+static HANDLER_FD: AtomicI32 = AtomicI32::new(-1);
+
+#[cfg(unix)]
+extern "C" fn record_pid_handler(_sig: i32) {
+    let fd = HANDLER_FD.load(Ordering::SeqCst);
+    if fd < 0 {
+        return;
+    }
+    let mut pid = unsafe { libc::getpid() as u32 };
+    let mut tmp = [0u8; 12];
+    let mut i = 11usize;
+    if pid == 0 {
+        i -= 1;
+        tmp[i] = b'0';
+    } else {
+        while pid > 0 {
+            i -= 1;
+            tmp[i] = b'0' + (pid % 10) as u8;
+            pid /= 10;
+        }
+    }
+    tmp[11] = b'\n';
+    let slice = &tmp[i..12];
+    unsafe {
+        libc::write(fd, slice.as_ptr().cast(), slice.len());
+    }
+}
+
+#[cfg(unix)]
+#[allow(function_casts_as_integer)]
+fn install_pid_handler(signo: i32) -> libc::sigaction {
+    let mut act: libc::sigaction = unsafe { std::mem::zeroed() };
+    act.sa_sigaction = record_pid_handler as libc::sighandler_t;
+    unsafe { libc::sigemptyset(&mut act.sa_mask) };
+    act.sa_flags = 0;
+    let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::sigaction(signo, &act, &mut old) };
+    assert_eq!(rc, 0, "install recording handler for signal {signo}");
+    old
+}
+
+/// Delivers `signo` to the pre-exec child (stopped via the
+/// seam) and resumes it until the drive finishes. Returns
+/// (error reason, handler marker contents, child pid, dir).
+#[cfg(unix)]
+async fn child_signal_case(signo: i32) -> (String, String, i32, PathBuf) {
+    use std::os::fd::AsRawFd;
+
+    let dir = test_dir("childsig");
+    let marker = dir.join("handler-marker.txt");
+    let marker_file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&marker)
+        .expect("marker open");
+    HANDLER_FD.store(marker_file.as_raw_fd(), Ordering::SeqCst);
+    let old_handler = install_pid_handler(signo);
+    let program = write_stub(&dir, "#!/bin/sh\nprintf 'must-not-run\\n'\n");
+    let program_str = program.to_str().expect("utf8 path").to_string();
+    let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
+    let seam = SpawnSeam {
+        stop_pre_exec: true,
+        pid_tx: Some(pid_tx),
+        ..SpawnSeam::default()
+    };
+    let case_limits = limits(10000, 1024);
+    let mut task = tokio::spawn(async move {
+        convert_html_seamed("<p>x</p>", &program_str, None, &case_limits, seam)
+            .await
+    });
+    let child_pid = tokio::time::timeout(Duration::from_secs(5), pid_rx)
+        .await
+        .expect("pid watchdog")
+        .expect("child pid reported");
+    unsafe { libc::kill(child_pid, signo) };
+    // Resume repeatedly until the drive finishes: a SIGCONT
+    // sent before the child reaches SIGSTOP is a no-op, so
+    // re-issue until completion (synchronized on task end,
+    // never on elapsed-time guesses for the outcome).
+    loop {
+        unsafe { libc::kill(child_pid, libc::SIGCONT) };
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if task.is_finished() {
+            break;
+        }
+    }
+    let outcome = tokio::time::timeout(Duration::from_secs(10), &mut task)
+        .await
+        .expect("drive watchdog")
+        .expect("drive task join");
+    let reason = match &outcome {
+        Err(e) => reason_of(e).to_string(),
+        Ok(out) => {
+            panic!("signaled-child conversion must not succeed: {out:?}")
+        },
+    };
+    HANDLER_FD.store(-1, Ordering::SeqCst);
+    unsafe { libc::sigaction(signo, &old_handler, std::ptr::null_mut()) };
+    drop(marker_file);
+    let contents = fs::read_to_string(&marker).unwrap_or_default();
+    (reason, contents, child_pid, dir)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn child_sigusr1_never_runs_parent_handler() {
+    let _serial = SERIAL.lock().await;
+    let (reason, contents, child_pid, dir) =
+        child_signal_case(libc::SIGUSR1).await;
+    assert_eq!(
+        reason, "pandoc_failed",
+        "sanitized SIG_DFL default action classifies by signal death"
+    );
+    for line in contents.lines() {
+        assert_ne!(
+            line.trim(),
+            child_pid.to_string(),
+            "parent handler must never run in the child"
+        );
+        assert_eq!(
+            line.trim(),
+            std::process::id().to_string(),
+            "only the test process pid may ever be recorded"
+        );
+    }
+    assert!(
+        wait_pid_exited(child_pid, Duration::from_secs(5)).await,
+        "signaled child {child_pid} must be observed reaped"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(all(unix, target_os = "linux"))]
+#[tokio::test]
+async fn child_rtmin_never_runs_parent_handler() {
+    let _serial = SERIAL.lock().await;
+    let signo = libc::SIGRTMIN();
+    let (reason, contents, child_pid, dir) = child_signal_case(signo).await;
+    assert_eq!(reason, "pandoc_failed");
+    for line in contents.lines() {
+        assert_ne!(
+            line.trim(),
+            child_pid.to_string(),
+            "parent handler must never run in the child (SIGRTMIN)"
+        );
+        assert_eq!(line.trim(), std::process::id().to_string());
+    }
+    assert!(
+        wait_pid_exited(child_pid, Duration::from_secs(5)).await,
+        "signaled child {child_pid} must be observed reaped"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -64,10 +64,14 @@ Runtime prerequisites:
 - Git — library commits shell out to `git` with environment
   scrubbing; library consumers do not need the `nb` CLI
 - `pandoc` 2.15 or later — only for callers requesting
-  `import_url` conversion. Conversion is unsupported on macOS
-  and on Linux with glibc below 2.24 (typed refusal before
-  spawn: those launch paths cannot guarantee direct no-shell
-  execution)
+  `import_url` conversion. On Unix, conversion launches the
+  converter directly (`execve`, no shell fallback) on qualified
+  targets (Linux, Android LP64, macOS, FreeBSD, NetBSD,
+  OpenBSD); other Unix targets refuse typed before fork.
+  Embedding processes should also observe the conversion host
+  contracts in the crate documentation (exclusive child
+  reaping, launch coordination during conversions, and
+  `pthread_atfork` handler compatibility)
 
 ## Usage 💡
 

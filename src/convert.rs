@@ -1,38 +1,49 @@
 //! Guarded, sandboxed HTML-to-Markdown conversion for URL
 //! import (`import_url` with `convert: true`): bounded `pandoc`
 //! exec over stdin/stdout under the `add-url-import-convert`
-//! specification.
+//! specification, launched directly (no shell) under the
+//! `add-direct-converter-launch` specification.
 //!
 //! The converter runs with fixed argv (including `--sandbox`),
 //! so fetched HTML cannot make it retrieve additional file or
-//! network content. The drive is concurrent (stdin write,
-//! stdout drain, exit wait) under one deadline, stderr is
-//! nulled, and cleanup distinguishes termination requested,
-//! exit observed, and reaped — post-kill reap waits are
-//! bounded by a grace period, and cleanup failure never masks
-//! the primary failure category. The converter executable
-//! itself is trusted host software; sandboxing confines what
-//! fetched content can make it do.
+//! network content. On Unix the resolved converter path is
+//! executed with `fork` + `dup2` + `execve` — never through a
+//! platform spawner, whose ENOEXEC handling can dispatch a
+//! shell — and exec failure is reported over a CLOEXEC error
+//! pipe consumed concurrently by the drive. The drive is
+//! concurrent (stdin write, stdout drain, exit wait, launch
+//! watch) under one deadline, stderr is nulled, and cleanup
+//! distinguishes termination requested, exit observed, and
+//! reaped — post-kill reap waits are bounded by a grace period,
+//! and cleanup failure never masks the primary failure category.
+//! The converter executable itself is trusted host software;
+//! sandboxing confines what fetched content can make it do.
 
 use std::ffi::OsStr;
-#[cfg(any(not(target_os = "macos"), test))]
-use std::fs;
-#[cfg(any(not(target_os = "macos"), test))]
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "macos"))]
-use std::process::Stdio;
-#[cfg(not(target_os = "macos"))]
 use std::time::Duration;
 
-#[cfg(not(target_os = "macos"))]
-use tokio::io::AsyncReadExt;
-#[cfg(not(target_os = "macos"))]
-use tokio::io::AsyncWriteExt;
-#[cfg(not(target_os = "macos"))]
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(not(unix))]
+use std::process::Stdio;
+
+#[cfg(unix)]
+#[path = "convert_reaper.rs"]
+mod convert_reaper;
+#[cfg(unix)]
+#[path = "convert_unix.rs"]
+mod convert_unix;
+#[cfg(unix)]
+use convert_reaper::{RawExit, UnixHandle};
+#[cfg(unix)]
+use convert_unix::{SCAN_BOUND, spawn_unix};
+
+#[cfg(not(unix))]
 use tokio::process::Command;
 
 use crate::error::NbError;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(unix))]
 use crate::git_env::scrub_git_env;
 
 /// Production converter program, resolved on `PATH`.
@@ -41,7 +52,6 @@ pub(super) const CONVERT_PROGRAM: &str = "pandoc";
 /// Fixed converter argv: sandbox mode first, then the format
 /// selection mirroring `nb`'s download conversion. No shell
 /// and no caller-supplied arguments ever reach this list.
-#[cfg(not(target_os = "macos"))]
 const CONVERT_ARGS: &[&str] = &[
     "--sandbox",
     "--from",
@@ -51,50 +61,34 @@ const CONVERT_ARGS: &[&str] = &[
     "--wrap=preserve",
 ];
 
-#[cfg(not(target_os = "macos"))]
 const CAT_PANDOC_MISSING: &str = "pandoc_missing";
 const CAT_SPAWN_FAILED: &str = "spawn_failed";
-#[cfg(not(target_os = "macos"))]
 const CAT_PANDOC_FAILED: &str = "pandoc_failed";
-#[cfg(not(target_os = "macos"))]
 const CAT_PIPE_FAILED: &str = "pipe_failed";
-#[cfg(not(target_os = "macos"))]
 const CAT_TIMEOUT: &str = "timeout";
-#[cfg(not(target_os = "macos"))]
 const CAT_INVALID_UTF8: &str = "invalid_utf8";
-#[cfg(not(target_os = "macos"))]
 const CAT_OUTPUT_TOO_LARGE: &str = "output_too_large";
 
 /// Injectable conversion bounds (crate-internal test seam,
 /// mirroring `FetchLimits`).
 #[derive(Clone, Copy)]
 pub(super) struct ConvertLimits {
-    /// Overall deadline across stdin write, stdout drain, and
-    /// exit wait.
-    #[cfg(not(target_os = "macos"))]
+    /// Overall deadline across spawn, stdin write, stdout
+    /// drain, and exit wait.
     pub(super) timeout: Duration,
     /// Maximum converted stdout bytes (exact cap admits).
-    #[cfg(not(target_os = "macos"))]
     pub(super) max_output: usize,
     /// Bounded reap grace after a termination request; total
     /// call latency is at most deadline plus this grace on
     /// cleanup paths.
-    #[cfg(not(target_os = "macos"))]
     pub(super) reap_grace: Duration,
 }
 
-// Manual Default: non-macOS fields carry production bounds a
-// derived impl cannot express; on macOS the field set is
-// empty and this impl is derivable there (allowed).
-#[allow(clippy::derivable_impls)]
 impl Default for ConvertLimits {
     fn default() -> Self {
         Self {
-            #[cfg(not(target_os = "macos"))]
             timeout: Duration::from_secs(30),
-            #[cfg(not(target_os = "macos"))]
             max_output: 10 * 1024 * 1024,
-            #[cfg(not(target_os = "macos"))]
             reap_grace: Duration::from_secs(5),
         }
     }
@@ -109,9 +103,8 @@ fn convert_failed(reason: &str) -> NbError {
 /// Whether `path` is a regular file the current user can
 /// execute (any execute bit on Unix; existence as a regular
 /// file elsewhere).
-#[cfg(any(not(target_os = "macos"), test))]
 fn is_executable_file(path: &Path) -> bool {
-    let Ok(md) = fs::metadata(path) else {
+    let Ok(md) = std::fs::metadata(path) else {
         return false;
     };
     if !md.is_file() {
@@ -135,37 +128,33 @@ fn is_executable_file(path: &Path) -> bool {
 /// bare name lets the platform lookup fall back to a shell for
 /// shebang-less executable files (observed with glibc
 /// `execvp`), which would execute a malformed installation as
-/// shell script instead of refusing it. Launching the resolved
-/// path directly has no shell fallback — an unlaunchable file
-/// (missing interpreter, exec format error) fails the spawn
-/// typed `spawn_failed`. Returns `None` only when no
-/// executable candidate exists on the search path, which is
-/// the sole `pandoc_missing` condition.
+/// shell script instead of refusing it. On Unix the resolved
+/// absolute path is then executed directly with `execve`,
+/// which has no shell fallback on any errors (a malformed,
+/// wrong-platform, or unlaunchable file fails the launch typed
+/// `spawn_failed` with no shell involvement, on macOS and
+/// old-glibc Linux included); on Windows it is launched at the
+/// resolved `.EXE` path. Returns `None` only when no executable
+/// candidate exists on the search path, which is the sole
+/// `pandoc_missing` condition.
 ///
 /// Policies, pinned by tests: an unset `PATH` (and no injected
 /// value) resolves nothing. Every accepted candidate is
 /// returned as an absolute path — empty `PATH` components and
 /// relative entries resolve against the current directory and
 /// are absolutized, so a relative or empty component can never
-/// reintroduce bare-name launch. On Windows the only
-/// candidate forms are `.EXE` (the name itself when already
+/// reintroduce bare-name launch. On Windows the only candidate
+/// forms are `.EXE` (the name itself when already
 /// `.exe`-suffixed): `.BAT`/`.CMD` candidates are deliberately
 /// excluded because the platform spawner dispatches batch
 /// files through `cmd.exe` even on direct-path launch, which
 /// would break the no-shell guarantee.
 ///
-/// Format screening by prefix magic was considered and
-/// rejected: it cannot make the no-shell contract true on
-/// platforms whose spawner dispatches a shell on `ENOEXEC`
-/// (macOS, observed in hosted qualification — malformed or
-/// wrong-platform files with accepted magic, and files
-/// replaced between inspection and launch, still reach the
-/// fallback). macOS conversion therefore fails closed at the
-/// launch boundary instead (see [`convert_html_on_path`]);
-/// on other platforms direct-path launch of an unlaunchable
-/// file fails the spawn typed `spawn_failed` with no shell
-/// involvement (pinned on Linux).
-#[cfg(any(not(target_os = "macos"), test))]
+/// A file replaced between resolution and launch by a different
+/// *valid* executable still executes as that program: the
+/// resolved `PATH` entry is trusted host software. The
+/// no-shell guarantee covers unlaunchable replacements, which
+/// refuse typed without executing.
 pub(super) fn resolve_on_path(
     name: &str,
     path_var: Option<&OsStr>,
@@ -205,10 +194,133 @@ pub(super) fn resolve_on_path(
 /// separator) rather than a bare name to resolve on `PATH`.
 /// Explicit-path launches (the crate-internal test seam)
 /// skip resolution and its missing-program classification:
-/// any spawn failure is `spawn_failed`.
-#[cfg(not(target_os = "macos"))]
+/// any launch failure is `spawn_failed`.
 fn has_path_separator(program: &str) -> bool {
     program.contains('/') || program.contains('\\')
+}
+
+/// Test-seam controls for the Unix spawn path (production:
+/// all defaults). `withhold_errpipe_eof` retains a dup of the
+/// errpipe write end in the parent across the drive,
+/// simulating a leaked writer; `retain_stdin_writer` retains a
+/// dup of the converter stdin write end past the drive's own
+/// close; `stop_pre_exec` stops the child with SIGSTOP as its
+/// first pre-exec step; `pid_tx` reports the child pid to the
+/// test right after fork.
+#[derive(Default)]
+pub(super) struct SpawnSeam {
+    pub(super) withhold_errpipe_eof: bool,
+    pub(super) retain_stdin_writer: bool,
+    pub(super) stop_pre_exec: bool,
+    pub(super) pid_tx: Option<tokio::sync::oneshot::Sender<i32>>,
+}
+
+/// Classified wait outcome shared by both launch paths:
+/// `Success` (exit 0), `Failure` (nonzero exit or signal
+/// death), `Gone` (wait failure / foreign reap — maps to
+/// `pipe_failed` when no primary category applies).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitOutcome {
+    Success,
+    Failure,
+    Gone,
+}
+
+#[cfg(unix)]
+fn outcome_of(raw: RawExit) -> WaitOutcome {
+    match raw {
+        RawExit::Exited(0) => WaitOutcome::Success,
+        RawExit::Exited(_) | RawExit::Signaled(_) => WaitOutcome::Failure,
+        RawExit::Gone => WaitOutcome::Gone,
+    }
+}
+
+/// Converter child abstraction: the direct-launch Unix handle
+/// or, off Unix (Windows), the platform child with today's
+/// construction preserved. The bounded drive is written once
+/// against this type.
+enum ConvertChild {
+    #[cfg(unix)]
+    Unix(UnixHandle),
+    #[cfg(not(unix))]
+    Platform(tokio::process::Child),
+}
+
+impl ConvertChild {
+    async fn wait(&mut self) -> WaitOutcome {
+        #[cfg(unix)]
+        match self {
+            ConvertChild::Unix(handle) => {
+                if let Some(cached) = handle.cached {
+                    return outcome_of(cached);
+                }
+                match handle.exit_rx.as_mut() {
+                    Some(rx) => match rx.await {
+                        Ok(raw) => {
+                            handle.cached = Some(raw);
+                            handle.exit_rx = None;
+                            outcome_of(raw)
+                        },
+                        Err(_) => {
+                            handle.cached = Some(RawExit::Gone);
+                            handle.exit_rx = None;
+                            WaitOutcome::Gone
+                        },
+                    },
+                    None => WaitOutcome::Gone,
+                }
+            },
+        }
+        #[cfg(not(unix))]
+        match self {
+            ConvertChild::Platform(child) => match child.wait().await {
+                Ok(status) if status.success() => WaitOutcome::Success,
+                Ok(_) => WaitOutcome::Failure,
+                Err(_) => WaitOutcome::Gone,
+            },
+        }
+    }
+
+    fn kill(&mut self) {
+        #[cfg(unix)]
+        match self {
+            ConvertChild::Unix(handle) => handle.kill(),
+        }
+        #[cfg(not(unix))]
+        match self {
+            ConvertChild::Platform(child) => {
+                let _ = child.start_kill();
+            },
+        }
+    }
+
+    #[cfg(all(unix, test))]
+    fn completion(&self) -> bool {
+        match self {
+            ConvertChild::Unix(handle) => handle.completion(),
+        }
+    }
+
+    #[cfg(all(unix, test))]
+    fn kill_requests(&self) -> usize {
+        match self {
+            ConvertChild::Unix(handle) => handle.kill_requests(),
+        }
+    }
+
+    /// Takes the errpipe readiness registration out of the
+    /// handle for the drive loop (Unix only; `None` off Unix).
+    fn take_errpipe(&mut self) -> Option<ErrPipe> {
+        #[cfg(unix)]
+        match self {
+            ConvertChild::Unix(handle) => handle.errpipe.take(),
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self;
+            None
+        }
+    }
 }
 
 /// Requests termination of the child and performs a bounded
@@ -221,53 +333,158 @@ fn has_path_separator(program: &str) -> bool {
 /// the primary failure category is returned unchanged —
 /// unverified cleanup is never observable in the error value
 /// and never masks the category that brought the caller here.
-#[cfg(not(target_os = "macos"))]
-async fn terminate_bounded(
-    child: &mut tokio::process::Child,
-    grace: Duration,
-) {
-    let _ = child.start_kill();
+async fn terminate_bounded(child: &mut ConvertChild, grace: Duration) {
+    child.kill();
     let _ = tokio::time::timeout(grace, child.wait()).await;
 }
 
-/// Whether glibc `(major, minor)` guarantees direct-path
-/// launch without spawner shell fallback. Rust's Unix spawn
-/// uses the fork/`execvp` path when glibc is below 2.24
-/// (no `posix_spawnp` fast path), and glibc's `execvp` family
-/// dispatches a shell on `ENOEXEC` even for paths containing
-/// a slash — so the no-shell contract holds on Linux only
-/// for glibc 2.24+ (and for non-glibc libcs, whose `execvp`
-/// has no such fallback). Older glibc fails closed in
-/// [`convert_html_inner`] before spawn.
-#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
-fn glibc_version_supported(major: u32, minor: u32) -> bool {
-    (major, minor) >= (2, 24)
+/// Pure launch-watch state machine for the errpipe protocol:
+/// a single 4-byte errno frame (accumulated across reads; no
+/// transport atomicity assumed), EOF, or a protocol error.
+/// `Failed` (complete frame, partial frame at terminal, or
+/// protocol error) latches `spawn_failed`; EOF with no frame
+/// confirms exec; clean terminal drain classifies by exit.
+pub(super) struct LaunchWatch {
+    frame_len: usize,
+    eof: bool,
+    proto_error: bool,
 }
 
-/// Parses a glibc version string (`"2.35"`) into
-/// `(major, minor)`, taking leading digits of each component.
-#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
-fn parse_glibc_version(s: &str) -> Option<(u32, u32)> {
-    let (major, rest) = s.split_once('.')?;
-    let minor_digits: String =
-        rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    Some((major.parse().ok()?, minor_digits.parse().ok()?))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LaunchVerdict {
+    Pending,
+    Confirmed,
+    Failed,
 }
 
-/// Runtime glibc posture check for Linux-gnu hosts: true only
-/// when the installed glibc is 2.24 or newer. An
-/// unparseable version fails closed.
-#[cfg(all(target_os = "linux", target_env = "gnu", not(target_os = "macos")))]
-fn glibc_supports_direct_spawn() -> bool {
-    let version = unsafe { libc::gnu_get_libc_version() };
-    if version.is_null() {
-        return false;
+impl LaunchWatch {
+    fn new() -> Self {
+        Self {
+            frame_len: 0,
+            eof: false,
+            proto_error: false,
+        }
     }
-    let Ok(s) = (unsafe { std::ffi::CStr::from_ptr(version) }).to_str() else {
-        return false;
-    };
-    parse_glibc_version(s)
-        .is_some_and(|(maj, min)| glibc_version_supported(maj, min))
+
+    fn feed(&mut self, chunk: &[u8]) {
+        let want = 4usize.saturating_sub(self.frame_len);
+        let take = want.min(chunk.len());
+        self.frame_len += take;
+    }
+
+    fn feed_eof(&mut self) {
+        self.eof = true;
+    }
+
+    fn feed_error(&mut self) {
+        self.proto_error = true;
+    }
+
+    fn frame_len(&self) -> usize {
+        self.frame_len
+    }
+
+    fn verdict(&self) -> LaunchVerdict {
+        if self.proto_error || self.frame_len >= 4 {
+            LaunchVerdict::Failed
+        } else if self.eof {
+            LaunchVerdict::Confirmed
+        } else {
+            LaunchVerdict::Pending
+        }
+    }
+
+    fn is_pending(&self) -> bool {
+        self.verdict() == LaunchVerdict::Pending
+    }
+
+    /// Terminal-drain classification input: any frame bytes
+    /// (complete or partial) or a protocol error mean exec
+    /// never succeeded.
+    fn frame_present(&self) -> bool {
+        self.proto_error || self.frame_len > 0
+    }
+}
+
+/// Errpipe readiness registration type (unit off Unix).
+#[cfg(unix)]
+type ErrPipe = tokio::io::unix::AsyncFd<std::fs::File>;
+#[cfg(not(unix))]
+type ErrPipe = ();
+
+/// Waits until the errpipe is readable (Unix); off Unix the
+/// watch can never become ready and this stays pending.
+async fn wait_errpipe_readable(
+    errpipe: &Option<ErrPipe>,
+) -> Option<std::io::Result<()>> {
+    #[cfg(unix)]
+    match errpipe.as_ref() {
+        Some(ep) => Some(match ep.readable().await {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        }),
+        None => std::future::pending().await,
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = errpipe;
+        std::future::pending().await
+    }
+}
+
+/// Result of a successful spawn: the child handle plus the
+/// boxed stdin/stdout drive ends and, on Unix, the errpipe
+/// readiness registration (taken from the handle by the
+/// drive via `take_errpipe`).
+struct Spawned {
+    child: ConvertChild,
+    stdin: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
+    stdout: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
+}
+
+// ---------------------------------------------------------------------------
+// Unix direct launch
+// ---------------------------------------------------------------------------
+
+/// Non-Unix spawn (Windows): today's platform construction
+/// verbatim — resolved `.EXE` path, fixed argv, piped
+/// stdin/stdout, nulled stderr, `kill_on_drop`, scrubbed env.
+#[cfg(not(unix))]
+fn spawn_platform(resolved: &Path) -> Result<Spawned, NbError> {
+    let mut cmd = Command::new(resolved);
+    cmd.args(CONVERT_ARGS)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    scrub_git_env(&mut cmd);
+    let mut child =
+        cmd.spawn().map_err(|_| convert_failed(CAT_SPAWN_FAILED))?;
+    let stdin = child.stdin.take().expect("stdin piped");
+    let stdout = child.stdout.take().expect("stdout piped");
+    Ok(Spawned {
+        child: ConvertChild::Platform(child),
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+    })
+}
+
+/// Spawn dispatch: direct execve launch on Unix, platform
+/// spawner elsewhere.
+fn spawn_convert(
+    resolved: &Path,
+    limits: &ConvertLimits,
+    seam: SpawnSeam,
+) -> Result<Spawned, NbError> {
+    #[cfg(unix)]
+    {
+        spawn_unix(resolved, limits, seam)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (limits, seam);
+        spawn_platform(resolved)
+    }
 }
 
 /// Converts admitted HTML text to Markdown by executing the
@@ -289,7 +506,7 @@ pub(super) async fn convert_html(
 /// program names. Bare names are resolved by
 /// [`resolve_on_path`] before launch (no spawner shell
 /// fallback; no candidate is the sole `pandoc_missing`
-/// condition, and any spawn failure after resolution —
+/// condition, and any launch failure after resolution —
 /// including a missing interpreter on an installed executable
 /// file — is `spawn_failed`). Programs containing a path
 /// separator launch directly at that path.
@@ -299,34 +516,27 @@ pub(super) async fn convert_html_on_path(
     path_var: Option<&OsStr>,
     limits: &ConvertLimits,
 ) -> Result<String, NbError> {
-    // Fail closed on macOS: its libc spawn paths dispatch a
-    // shell on ENOEXEC even for absolute paths (observed in
-    // hosted qualification), so no launch through the platform
-    // spawner can guarantee the no-shell contract there —
-    // including for malformed files carrying accepted magic
-    // and files replaced between inspection and launch.
-    // Conversion is unsupported on macOS pending a documented
-    // direct-launch (fork/execve) implementation; the refusal
-    // happens before resolution and spawn, with nothing
-    // created. Reviewed support limitation (see the
-    // native-import specification).
-    #[cfg(target_os = "macos")]
-    {
-        let _ = (input, program, path_var, limits);
-        Err(convert_failed(CAT_SPAWN_FAILED))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        convert_html_inner(input, program, path_var, limits).await
-    }
+    convert_html_seamed(input, program, path_var, limits, SpawnSeam::default())
+        .await
 }
 
-#[cfg(not(target_os = "macos"))]
+/// [`convert_html_on_path`] with test-seam spawn controls.
+pub(super) async fn convert_html_seamed(
+    input: &str,
+    program: &str,
+    path_var: Option<&OsStr>,
+    limits: &ConvertLimits,
+    seam: SpawnSeam,
+) -> Result<String, NbError> {
+    convert_html_inner(input, program, path_var, limits, seam).await
+}
+
 async fn convert_html_inner(
     input: &str,
     program: &str,
     path_var: Option<&OsStr>,
     limits: &ConvertLimits,
+    seam: SpawnSeam,
 ) -> Result<String, NbError> {
     let resolved: PathBuf = if has_path_separator(program) {
         PathBuf::from(program)
@@ -334,42 +544,109 @@ async fn convert_html_inner(
         resolve_on_path(program, path_var)
             .ok_or_else(|| convert_failed(CAT_PANDOC_MISSING))?
     };
-    // Linux-gnu below 2.24: the spawner falls back to
-    // fork/execvp, which shell-dispatches ENOEXEC even for
-    // absolute paths — fail closed before spawn there (see
-    // glibc_version_supported). Resolution above already ran,
-    // so a missing converter still reports pandoc_missing.
-    #[cfg(all(
-        target_os = "linux",
-        target_env = "gnu",
-        not(target_os = "macos")
-    ))]
-    if !glibc_supports_direct_spawn() {
+    // Unqualified Unix targets (no source-backed signal
+    // bound) fail closed before any descriptor creation or
+    // fork; resolution already ran, so a missing converter
+    // still reports pandoc_missing above.
+    #[cfg(unix)]
+    if SCAN_BOUND.is_none() {
         return Err(convert_failed(CAT_SPAWN_FAILED));
     }
-    let mut cmd = Command::new(&resolved);
-    cmd.args(CONVERT_ARGS)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    scrub_git_env(&mut cmd);
-    let mut child =
-        cmd.spawn().map_err(|_| convert_failed(CAT_SPAWN_FAILED))?;
-    let mut stdin = child.stdin.take().expect("stdin piped");
-    let mut stdout = child.stdout.take().expect("stdout piped");
+    let spawned = spawn_convert(&resolved, limits, seam)?;
+    let Spawned {
+        mut child,
+        stdin,
+        stdout,
+    } = spawned;
+    let mut errpipe = child.take_errpipe();
+    let mut watch = LaunchWatch::new();
 
-    // The writer runs concurrently with the drain/wait drive
-    // so a child emitting output before consuming input (or a
-    // large input against a slow reader) cannot deadlock on
-    // full pipe buffers. It closes stdin on completion
-    // (explicit EOF) and ends on broken pipe when the child
-    // exits early; its outcome is classified by the drive
-    // loop, never trusted on its own. The writer future is
-    // owned by this drive (pinned, polled in the select
-    // below) — never a detached task: dropping the drive
-    // drops the writer and its stdin handle with it, so a
-    // blocked write cannot outlive caller cancellation.
+    let drive = convert_drive(
+        input,
+        &mut child,
+        stdin,
+        stdout,
+        &mut errpipe,
+        &mut watch,
+        limits,
+    );
+    drive.await
+}
+
+/// Reads available errpipe bytes into the watch without
+/// blocking; returns true when a frame (complete or partial)
+/// or a protocol error is present afterwards.
+#[cfg(unix)]
+fn drain_launch_watch(
+    watch: &mut LaunchWatch,
+    errpipe: &Option<ErrPipe>,
+) -> bool {
+    if let Some(ep) = errpipe {
+        loop {
+            if watch.frame_len() >= 4 || watch.eof {
+                break;
+            }
+            let want = 4 - watch.frame_len();
+            let mut buf = [0u8; 4];
+            let result = ep.try_io(tokio::io::Interest::READABLE, |inner| {
+                let n = unsafe {
+                    libc::read(
+                        inner.as_raw_fd(),
+                        buf.as_mut_ptr().cast(),
+                        want,
+                    )
+                };
+                if n < 0 {
+                    Err(std::io::Error::last_os_error())
+                } else {
+                    Ok(n as usize)
+                }
+            });
+            match result {
+                Ok(0) => {
+                    watch.feed_eof();
+                    break;
+                },
+                Ok(n) => watch.feed(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    break;
+                },
+                Err(_) => {
+                    watch.feed_error();
+                    break;
+                },
+            }
+        }
+    }
+    watch.frame_present()
+}
+
+#[cfg(not(unix))]
+fn drain_launch_watch(
+    _watch: &mut LaunchWatch,
+    _errpipe: &Option<ErrPipe>,
+) -> bool {
+    false
+}
+
+/// The concurrent bounded drive: stdin write, stdout drain,
+/// exit wait, and launch watch under one deadline. The
+/// writer future is pinned and owned by this drive — never a
+/// detached task: dropping the drive drops the writer and its
+/// stdin handle with it, so a blocked write cannot outlive
+/// caller cancellation (dropping the child handle requests
+/// termination via its drop guard).
+async fn convert_drive(
+    input: &str,
+    child: &mut ConvertChild,
+    mut stdin: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
+    mut stdout: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
+    errpipe: &mut Option<ErrPipe>,
+    watch: &mut LaunchWatch,
+    limits: &ConvertLimits,
+) -> Result<String, NbError> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     let owned_input = input.to_string();
     let mut writer = Box::pin(async move {
         let result = async {
@@ -393,12 +670,26 @@ async fn convert_html_inner(
         // Deterministic expiry before admission: when a
         // completion branch and the timer are both ready, the
         // deadline wins — a conversion finishing at or after
-        // the deadline never admits as success.
+        // the deadline never admits as success. The terminal
+        // drain arbitrates launch failure vs timeout.
         if tokio::time::Instant::now() >= deadline {
+            let frame = drain_launch_watch(watch, errpipe);
             if !exit_ok {
-                terminate_bounded(&mut child, limits.reap_grace).await;
+                terminate_bounded(child, limits.reap_grace).await;
             }
-            return Err(convert_failed(CAT_TIMEOUT));
+            return Err(convert_failed(if frame {
+                CAT_SPAWN_FAILED
+            } else {
+                CAT_TIMEOUT
+            }));
+        }
+        // A complete errno frame latches spawn failure even
+        // if the exit branch would classify the death.
+        if watch.verdict() == LaunchVerdict::Failed {
+            if !exit_ok {
+                terminate_bounded(child, limits.reap_grace).await;
+            }
+            return Err(convert_failed(CAT_SPAWN_FAILED));
         }
         if exit_ok && stdout_done {
             break;
@@ -416,13 +707,13 @@ async fn convert_html_inner(
                     },
                     Err(_) => {
                         if !exit_ok {
-                            terminate_bounded(
-                                &mut child,
-                                limits.reap_grace,
-                            ).await;
-                            return Err(convert_failed(
-                                CAT_PIPE_FAILED,
-                            ));
+                            let frame = drain_launch_watch(watch, errpipe);
+                            terminate_bounded(child, limits.reap_grace).await;
+                            return Err(convert_failed(if frame {
+                                CAT_SPAWN_FAILED
+                            } else {
+                                CAT_PIPE_FAILED
+                            }));
                         }
                     },
                 }
@@ -434,67 +725,89 @@ async fn convert_html_inner(
                     },
                     Ok(n) => {
                         if out.len() + n > limits.max_output {
-                                                        if !exit_ok {
-                                terminate_bounded(
-                                    &mut child,
-                                    limits.reap_grace,
-                                ).await;
+                            let frame = drain_launch_watch(watch, errpipe);
+                            if !exit_ok {
+                                terminate_bounded(child, limits.reap_grace).await;
                             }
-                            return Err(convert_failed(
-                                CAT_OUTPUT_TOO_LARGE,
-                            ));
+                            return Err(convert_failed(if frame {
+                                CAT_SPAWN_FAILED
+                            } else {
+                                CAT_OUTPUT_TOO_LARGE
+                            }));
                         }
                         out.extend_from_slice(&buf[..n]);
                     },
                     Err(_) => {
-                                                if !exit_ok {
-                            terminate_bounded(
-                                &mut child,
-                                limits.reap_grace,
-                            ).await;
+                        let frame = drain_launch_watch(watch, errpipe);
+                        if !exit_ok {
+                            terminate_bounded(child, limits.reap_grace).await;
                         }
-                        return Err(convert_failed(
-                            CAT_PIPE_FAILED,
-                        ));
+                        return Err(convert_failed(if frame {
+                            CAT_SPAWN_FAILED
+                        } else {
+                            CAT_PIPE_FAILED
+                        }));
                     },
                 }
             },
             status = child.wait(), if !exit_ok => {
                 match status {
-                    Ok(status) if status.success() => {
+                    WaitOutcome::Success => {
                         // Exit observed (and reaped by the
                         // completed wait); keep draining
                         // stdout to EOF for the content.
                         exit_ok = true;
                     },
-                    Ok(_) => {
-                                                return Err(convert_failed(
-                            CAT_PANDOC_FAILED,
-                        ));
+                    WaitOutcome::Failure => {
+                        let frame = drain_launch_watch(watch, errpipe);
+                        return Err(convert_failed(if frame {
+                            CAT_SPAWN_FAILED
+                        } else {
+                            CAT_PANDOC_FAILED
+                        }));
                     },
-                    Err(_) => {
-                                                terminate_bounded(
-                            &mut child,
-                            limits.reap_grace,
-                        ).await;
-                        return Err(convert_failed(
-                            CAT_PIPE_FAILED,
-                        ));
+                    WaitOutcome::Gone => {
+                        let frame = drain_launch_watch(watch, errpipe);
+                        if !exit_ok {
+                            terminate_bounded(child, limits.reap_grace).await;
+                        }
+                        return Err(convert_failed(if frame {
+                            CAT_SPAWN_FAILED
+                        } else {
+                            CAT_PIPE_FAILED
+                        }));
                     },
                 }
             },
-            _ = tokio::time::sleep_until(deadline) => {
-                                if !exit_ok {
-                    terminate_bounded(
-                        &mut child,
-                        limits.reap_grace,
-                    ).await;
+            ready = wait_errpipe_readable(errpipe), if watch.is_pending() && errpipe.is_some() => {
+                match ready {
+                    Some(Ok(())) => {
+                        // Drain what's available into the watch.
+                        drain_launch_watch(watch, errpipe);
+                    },
+                    Some(Err(_)) => watch.feed_error(),
+                    None => {},
                 }
-                return Err(convert_failed(CAT_TIMEOUT));
+            },
+            _ = tokio::time::sleep_until(deadline) => {
+                let frame = drain_launch_watch(watch, errpipe);
+                if !exit_ok {
+                    terminate_bounded(child, limits.reap_grace).await;
+                }
+                return Err(convert_failed(if frame {
+                    CAT_SPAWN_FAILED
+                } else {
+                    CAT_TIMEOUT
+                }));
             },
         }
     }
 
+    // Success is never admitted over a launch frame (a failed
+    // exec exits nonzero, so this is defense in depth).
+    if drain_launch_watch(watch, errpipe) {
+        return Err(convert_failed(CAT_SPAWN_FAILED));
+    }
     String::from_utf8(out).map_err(|_| convert_failed(CAT_INVALID_UTF8))
 }
 
@@ -505,3 +818,7 @@ mod tests;
 #[cfg(test)]
 #[path = "convert_import_tests.rs"]
 mod import_tests;
+
+#[cfg(all(test, unix))]
+#[path = "convert_unix_tests.rs"]
+mod unix_tests;

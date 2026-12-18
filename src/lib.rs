@@ -74,6 +74,49 @@
 //! section as nb-api's guarantee: our own stdio hygiene with handle isolation resting on the
 //! host-side serialization above.
 //!
+//! # Conversion host contracts (Unix)
+//!
+//! URL-import conversion launches `pandoc` by direct
+//! `fork`/`execve` on qualified Unix targets (Linux generic and
+//! MIPS ABIs, Android LP64, macOS, FreeBSD, NetBSD, OpenBSD);
+//! other Unix targets refuse typed `spawn_failed` before fork.
+//! Three embedding-process obligations bound that launch:
+//!
+//! - **Exclusive reaping.** No code outside this library — host
+//!   process, its other libraries, or its runtimes — may reap a
+//!   converter child owned by this library, by any mechanism:
+//!   no wildcard `waitpid(-1, …)` harvesting insofar as it can
+//!   take the converter child, and no SIGCHLD ignore /
+//!   `SA_NOCLDWAIT` auto-reaping. The obligation runs from
+//!   converter fork until the library reaper retires the child,
+//!   including after the conversion future is dropped or its
+//!   reap grace expires. Reaping the host's own `Command`
+//!   children does not violate it. Violation voids the
+//!   kill/cleanup guarantees: a foreign reaper can reap the
+//!   converter between the library reaper's checks, after which
+//!   a converter-intended signal may reach a recycled pid; the
+//!   library surfaces the common case as `pipe_failed` but
+//!   cannot make a violating host safe, and such a host is
+//!   unsupported for conversion.
+//! - **Launch coordination.** While a conversion is in flight,
+//!   the embedding process must not fork workers that retain
+//!   inherited descriptors (fork without prompt exec) on any
+//!   Unix — retained copies hold live converter endpoints
+//!   regardless of close-on-exec creation. Prompt-exec launches
+//!   need no coordination on atomic-creation targets. On macOS
+//!   (the documented non-atomic creation branch), no subprocess
+//!   launch — host forks/launches or concurrent nb-api calls
+//!   that spawn `git` — may overlap a conversion spawn outside
+//!   the library's own serialized conversion spawns.
+//! - **`pthread_atfork` compatibility.** Handlers registered by
+//!   the embedding process must preserve the signal mask,
+//!   dispositions, and descriptors they do not own in every
+//!   phase; child handlers must be fork-safe and signal-neutral;
+//!   no handler may invoke nb-api conversion (directly or
+//!   indirectly); prepare and parent handlers must return
+//!   promptly. Incompatible callbacks void the pre-exec
+//!   no-handler and spawn-window guarantees.
+//!
 //! # Concurrency
 //!
 //! Notebook-scoped reads and [`Transaction::commit`] are serialized by a

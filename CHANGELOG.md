@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- URL-import conversion launch on Unix is now direct:
+  the resolved converter is executed via `fork` + `execve`
+  with a CLOEXEC error pipe instead of the platform process
+  spawner, whose ENOEXEC handling shell-dispatches even
+  absolute paths on macOS and pre-2.24-glibc Linux. Conversion
+  therefore runs on macOS and on Linux of any libc/version
+  (qualified Unix targets: Linux generic/MIPS, Android LP64,
+  macOS, FreeBSD, NetBSD, OpenBSD) under the unchanged bounded,
+  sanitized contract — same fixed sandboxed argv, deadlines,
+  caps, and `ConvertFailed` taxonomy. Unqualified Unix targets
+  (no source-backed signal-coverage bound, including Android
+  ILP32) refuse `spawn_failed` before fork after resolution,
+  so `pandoc_missing` precedence is preserved; this
+  availability loss and the new embedding host contracts
+  (exclusive converter-child reaping, launch coordination
+  during conversions, `pthread_atfork` handler compatibility —
+  see crate documentation) are disclosed here despite
+  unchanged public signatures. Windows launch is unchanged.
+
 ## [0.5.2] - 2026-12-17
 
 ### Added

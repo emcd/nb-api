@@ -1,5 +1,3 @@
-#![cfg(not(target_os = "macos"))]
-
 //! Live-converter sandbox qualification for URL-import
 //! conversion (`import_url` with `convert: true`).
 //!
@@ -262,7 +260,6 @@ async fn control_convert(client: &NbClient, env: &NbTestEnv) {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 #[ignore = "requires real sandbox-capable pandoc on PATH (live_pandoc_ opt-in)"]
 async fn live_pandoc_positive_control_converts_marker() {
@@ -274,7 +271,6 @@ async fn live_pandoc_positive_control_converts_marker() {
     .await;
 }
 
-#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 #[ignore = "requires real sandbox-capable pandoc on PATH (live_pandoc_ opt-in)"]
 async fn live_pandoc_iframe_file_src_not_retrieved() {
@@ -339,7 +335,6 @@ async fn live_pandoc_iframe_file_src_not_retrieved() {
     .await;
 }
 
-#[cfg(not(target_os = "macos"))]
 #[tokio::test]
 #[ignore = "requires real sandbox-capable pandoc on PATH (live_pandoc_ opt-in)"]
 async fn live_pandoc_iframe_network_src_not_fetched() {

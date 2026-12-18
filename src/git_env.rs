@@ -148,7 +148,7 @@ where
 /// `GIT_DIR` the scrub had just "removed"); filtering by prefix
 /// makes either interleaving safe, and callers set their explicit
 /// overrides after the scrub as before.
-fn scrubbed_parent_env() -> Vec<(OsString, OsString)> {
+pub(crate) fn scrubbed_parent_env() -> Vec<(OsString, OsString)> {
     filter_routing_vars(std::env::vars_os())
 }
 
