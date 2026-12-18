@@ -1,66 +1,75 @@
 # nb-api
 
 [![Tests Status](https://github.com/emcd/nb-api/actions/workflows/tester.yaml/badge.svg?branch=master&event=push)](https://github.com/emcd/nb-api/actions/workflows/tester.yaml)
-[![Project License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://spdx.org/licenses/Apache-2.0.html)
-Typed Rust client for [nb](https://github.com/xwmx/nb) notebooks that reads and writes the notebook store directly.
+[![Project License](https://img.shields.io/github/license/emcd/nb-api)](https://github.com/emcd/nb-api/blob/master/LICENSE)
+[![Package Version](https://img.shields.io/crates/v/nb-api)](https://crates.io/crates/nb-api/)
+[![Documentation](https://docs.rs/nb-api/badge.svg)](https://docs.rs/nb-api/)
 
-## Purpose
+📓 **Typed Rust client for [nb](https://github.com/xwmx/nb) notebooks that reads and writes the notebook store directly.**
 
-`nb-api` provides a programmatic Rust client for [`nb`](https://github.com/xwmx/nb) notebooks.
-Reads resolve natively from the notebook filesystem plus `.index` scans
-inside a process-shared gate — spawning zero `nb` subprocesses — with
-side-effect-free notebook discovery (missing notebooks are terminal
-`NotFound`, never created). Writes are collect-then-commit Git
-transactions (git subprocesses with env scrubbing stay). The `nb` CLI
-is needed only for the retained true-oracle test harness (its
-dedicated profile lands with the cutover's validation section);
-`~/.nbrc` evaluation is opt-in (`EvaluateNbrc`).
-Pre-1.0 breaking changes ship without compatibility surface: opting
-into a release means opting into its behavior.
+`nb-api` provides a programmatic Rust client for `nb` notebooks.
+Reads and writes operate directly on the notebook store — no `nb`
+subprocess runs in production paths — and writes commit as Git
+transactions through a collect-then-commit pipeline. This crate
+is pre-1.0: breaking changes ship without compatibility surface,
+so opting into a release means opting into its behavior; release
+chronology and per-release migration notes live in the
+[changelog](https://github.com/emcd/nb-api/blob/master/CHANGELOG.md).
 
-This crate is designed for use by:
+The crate is designed for use by:
 
 - **`nb-mcp-server`** — the MCP server that exposes `nb` to LLM assistants
-- **`nbspec`** — notebook-first OpenSpec orchestration
+- **`nbspec`** — notebook-first spec-driven development
 - Any Rust application that needs to drive `nb` programmatically
 
-`nb-api` is intentionally free of MCP-specific dependencies (`rmcp`,
-`schemars`). The `schemars` feature is available as an optional add-on for
-consumers that need JSON Schema generation (e.g., MCP tool parameters).
+`nb-api` is intentionally free of MCP-specific dependencies
+(`rmcp`, `schemars`); JSON Schema generation for MCP tool
+parameters is available as the optional `schemars` feature.
 
-## Quick Start
+## Key Features ⭐
 
-### Prerequisites
+- Native structured reads and writes against the notebook store,
+  spawning zero `nb` subprocesses in production paths (Git
+  remains the only production child process family, plus the
+  conditional converter below)
+- Collect-then-commit `Transaction` plans: one-shot mutators,
+  a single checkpoint commit, and structured `CommitOutcome`
+  values for every write
+- A lossless document model (`NoteDocument`) with BLAKE3 body
+  fingerprints, so concurrent edits fail typed instead of
+  silently overwriting
+- Typed listings, search, and task surfaces (`list_notes_typed`,
+  `list_tasks_typed`, `list_tasks_detailed`, `TaskEntry`, and kin)
+  with stable numeric selectors
+- Opt-in URL import (`access_network`) with bounded fetch, and
+  HTML-to-Markdown conversion via sandboxed `pandoc` when
+  `convert: true` is requested
 
-Runtime: Git (library git ops shell out with env scrubbing; no
-`nb` subprocess runs in production paths), plus pandoc (2.15 or
-later) only for callers requesting `import_url` conversion.
-Conversion is unsupported on macOS and on Linux with glibc
-below 2.24 (typed `spawn_failed` refusal before spawn): those
-platform launch paths cannot guarantee direct no-shell
-execution. The `nb` CLI
-(7.24.0) is needed only to run the retained true-oracle test
-harness — library consumers do not install it:
+## Installation 📦
 
-[nb installation guide](https://github.com/xwmx/nb#installation).
+Add the crate to your project:
 
-### Usage
-
-Add to your `Cargo.toml`:
-
-```toml
-[dependencies]
-nb-api = "0.5"
+```sh
+cargo add nb-api
 ```
 
 With optional JSON Schema support:
 
-```toml
-[dependencies]
-nb-api = { version = "0.5", features = ["schemars"] }
+```sh
+cargo add nb-api --features schemars
 ```
 
-### Example
+Runtime prerequisites:
+
+- Git — library commits shell out to `git` with environment
+  scrubbing; library consumers do not need the `nb` CLI
+- `pandoc` 2.15 or later — only for callers requesting
+  `import_url` conversion. Conversion is unsupported on macOS
+  and on Linux with glibc below 2.24 (typed refusal before
+  spawn: those launch paths cannot guarantee direct no-shell
+  execution)
+
+## Usage 💡
 
 Create the client with a default notebook folded into the config:
 
@@ -107,172 +116,110 @@ let results = client.search_notes_typed(
 println!("{}", results.len());
 ```
 
-## API Surface
+The full API surface — inventory mutators as `Transaction`
+plan ops with one-shot `NbClient` wrappers, structured reads
+(`show_note` and kin), typed list/search surfaces, the document
+model, and error taxonomy — is catalogued in the
+[API documentation](https://docs.rs/nb-api).
 
-`0.5.0` centers on a collect-then-commit [`Transaction`], native
-structured reads, and typed listings. Inventory mutators are plan ops
-on `Transaction` with one-shot `NbClient` wrappers that return
-[`CommitOutcome`]. Structured reads (`show_note`, `show_note_lines`,
-`search_note_lines`, `read_note_source_bytes`, `show_notebook_status`)
-and the typed list/search/task/todo surfaces never spawn `nb`; the
-verbatim `String` list/search surfaces (`list_notebooks`,
-`list_notes`, `list_folders`, `list_tasks`, `search_notes`) are
-**removed** — use `list_notebook_names`, `list_notes_typed`,
-`list_folders_typed`, `list_tasks_typed`, `search_notes_typed`.
-`edit_note` / `EditMode` are **removed** — use
-`replace_note_body`, `edit_note_substring`, or `edit_note_lines`.
-Kind mismatches fail typed [`NbError::WrongKind`] (accepted-kinds
-set, actual kind, canonical selector) instead of string-matched
-validation errors.
+### Configuration
 
-Structured text is `String` throughout (no base64 in the library;
-non-UTF-8 files surface as `NonUtf8`, raw bytes via
-`read_note_source_bytes`). Body lines are declared once per document
-(`eol` + `has_final_eol`). One-shot creates use nb-faithful filenames
-(title-mangled, local-time titleless) and outcomes/read results expose
-stable numeric `<folder>/<id>` selectors via maintained `.index` files.
-
-Concurrency: notebook-scoped reads and `Transaction::commit` serialize on a
-**process-shared, in-process** gate keyed by the notebook Git common-dir
-realpath. `.index` updates additionally take a notebook-scoped
-`.nb-api-index.lock` (nb-api writers only) with `O_APPEND` appends and
-post-write selector derivation for cross-process safety.
-
-### Notes
-
-| Method | Description |
-|--------|-------------|
-| `transaction` | Build a collect-then-commit plan (plan ops defer note writes until `commit`; construction may ensure/create the notebook when `create_notebook` is set) |
-| `create_notebook` | Explicitly create and initialize a notebook |
-| `add_note` | Create a note (one-shot transaction; nb-mangled filename, numeric outcome) |
-| `show_note` | Structured [`ShowNote`] (path, kind, body fragments, fingerprint, source) |
-| `show_note_lines` | Windowed body lines with `b3l1:` anchors and document `eol` (contiguous body only) |
-| `search_note_lines` | Text search over body line text (contiguous body only) |
-| `replace_note_body` | Replace contiguous body with fingerprint precondition |
-| `edit_note_substring` | Substring edit with occurrence + expected_count |
-| `edit_note_lines` | Batch insert/delete/replace lines by number+anchor |
-| `retitle_note` | Change title without moving path |
-| `edit_note_tags` | Add/remove tags |
-| `delete_note` | Delete a note |
-| `move_note` | Move or rename a note (folder destinations keep basename; numeric outcome) |
-| `classify` | Kind, path, and shadow-aware canonical selector for one id, no content read |
-| `list_notes_typed` | Typed `ListEntry` notes in a scope: lexical order, tag/limit filters, zero `nb` spawns |
-| `search_notes_typed` | Typed case-insensitive title/body search, recursive, zero `nb` spawns |
-| `list_folders_typed` | Typed `Folder` entries for direct child directories |
-| `list_notebook_names` | Sorted notebook names (no text-rendering equivalent) |
-
-### Todos
-
-| Method | Description |
-|--------|-------------|
-| `add_todo` | Create a todo item with optional checklist |
-| `mark_task_done` | Mark a todo (or specific task) as complete |
-| `unmark_task_done` | Reopen a completed todo (or specific task) |
-| `list_tasks_typed` | Typed per-item `ListEntry` values with `#task-<n>` fragment selectors, optional status filter |
-| `list_todos` | Typed per-file `TodoSummary` values with counts and explicit open/closed state |
-
-### Organization
-
-| Method | Description |
-|--------|-------------|
-| `add_bookmark` | Save a URL as a bookmark |
-| `import_note` | Import a local file as a note (path-typed source, file-only, no `convert`) |
-| `import_url` | Import an `http`/`https` URL as a note behind the `access_network` opt-in; `convert: true` transforms fetched HTML to Markdown via sandboxed `pandoc` (2.15+) when available (unsupported on macOS / pre-2.24 glibc) |
-| `add_folder` | Create a folder |
-| `show_notebook_status` | Show notebook status (native git porcelain) |
-| `show_notebook_path` | Get the filesystem path for a notebook |
-
-### Types
-
-| Type | Description |
-|------|-------------|
-| `NbClient` | Async native notebook client (production child processes are `git` plus one `date` probe, plus sandboxed `pandoc` only when URL-import conversion is requested; `nb` solely for the true-oracle test harness) |
-| `Transaction` | Collect-then-commit plan; drop discards; `commit` validates-all / apply-all / ≤1 Git checkpoint |
-| `CommitOutcome` / `OpOutcome` | Structured commit results |
-| `ShowNote` / `ShowNoteLines` / `SearchNoteLines` | Structured read results |
-| `NoteTarget` / `LineEdit` / `LineEol` / `Occurrence` / … | Text-first wire types for MCP lockstep (see body-aware-editing spec) |
-| `EntityKind` / `KindSet` | Entity taxonomy (`Note`, `Todo`, `Bookmark`, `Folder`, `Other { reason }`) plus accepted-kinds sets for `WrongKind` |
-| `ListEntry` / `Classify` / `TodoSummary` | Typed list entries with shadow-aware canonical selectors, single-id classify records, and per-file todo summaries with explicit state |
-| `NbError` | Structured errors including `WrongKind` (typed kind mismatch), `DirtyBaseline`, `IndeterminateCommit`, `RecoveryRequired`, `FragmentedBody`, `NonUtf8`, `IndexLockTimeout`, fingerprint/anchor/occurrence mismatches. Serde is internally tagged (`"type": "…"`). |
-| `Config` | Configuration for constructing `NbClient` |
-| `SearchMode` | Query matching mode (any, all) |
-| `TaskStatus` | Todo status filter (open, closed) |
-
-### Document model (new in 0.3.0)
-
-| Type | Description |
-|------|-------------|
-| `NoteDocument` | Lossless byte-range partition of a parsed `nb` note, todo, or bookmark. Accessors: `source`, `emit`, `kind`, `title`, `title_str`, `tags_prefix`, `tag_section`, `tags`, `tags_str`, `body`, `url`, `url_str`, `todo_state`. |
-| `DocumentKind` | Discriminator: `Note`, `Todo`, `Bookmark`. |
-| `TodoState` | Checkbox state for Todo: `Open`, `Done`. |
-| `ParseContext` | How the parser determines kind: `FromPath(PathBuf)` (inferred from extension) or `Explicit(DocumentKind)` (caller-specified). |
-| `TagsIter` / `TagsStrIter` | Iterators over tag tokens (raw bytes or `&str` with UTF-8 errors surfaced). |
-| `BodyFragments` | Iterator over body byte ranges in source order. |
-| `parse(bytes, context)` | The parser entry point. Permissive acceptance per the P1 spec; refusal only on the no-nonblank-line case for Todo/Bookmark. |
-| `Fingerprint` | Versioned public token authenticating exactly the concatenated body_ranges bytes. Canonical form `b3:<64 lowercase hex>` (BLAKE3-256). |
-| `fingerprint(&NoteDocument)` | Compute the BLAKE3-256 fingerprint over body_ranges bytes in source order. |
-
-## Configuration
-
-`Config` contains only notebook-resolution and gate fields:
+`Config` controls notebook resolution, commit signing, and
+network/gate bounds:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `notebook` | `Option<String>` | `None` | Default notebook name (overrides Git-derived fallback) |
+| `notebook` | `Option<String>` | `None` | Default notebook name |
 | `create_notebook` | `bool` | `true` | Automatically create missing notebooks |
 | `allow_top_level_notes` | `bool` | `false` | Allow notes at notebook root without a folder |
-| `nbrc_mode` | `ResolutionMode` | parse-when-present | How the notebook store is resolved from the environment and `~/.nbrc` (parse the rc when present, never execute; `EvaluateNbrc` opts into real evaluation) |
-| `gate_timeout` | `Duration` | `60s` | Max wait on the process-shared gate queue and the `.index` lock |
+| `nbrc_mode` | `ResolutionMode` | parse-when-present | `~/.nbrc` handling (never executes by default) |
+| `gate_timeout` | `Duration` | `60s` | Max wait for the internal notebook gate |
+| `disable_commit_signatures` | `bool` | `true` | Suppress signing on automated commits (`--no-gpg-sign`); `false` defers entirely to user git configuration |
+| `access_network` | `bool` | `false` | Allow `import_url` fetches (default: zero network activity) |
 
-### Notebook Resolution
+Notebook resolution order: per-command `notebook` argument,
+then `Config.notebook`, then a Git-derived default from the
+master worktree path. The `NB_MCP_NOTEBOOK` environment variable
+is not read by `nb-api`; consumer servers resolve it themselves
+before constructing `Config`.
 
-Priority order:
-
-1. Per-command `notebook` argument (highest)
-2. `Config.notebook` field
-3. Git-derived default from the master worktree path
-
-The `NB_MCP_NOTEBOOK` environment variable is **not** read by `nb-api`.
-That is an MCP-server-specific convention resolved by `nb-mcp-server` before
-constructing `Config`.
-
-## Features
+### Cargo Features
 
 | Feature | Default | Description |
 |---------|---------|-------------|
 | `schemars` | disabled | Adds `JsonSchema` derive to public wire types (`ShowNote`, `NoteTarget`, `LineEdit`, `NbError`, `Fingerprint`, `SearchMode`, `TaskStatus`, …) for MCP tool schemas |
 | `testing` | disabled | Exposes the `nb_api::testing` module with `NbTestEnv` and friends; pulls in `tempfile` as a dependency. Use for integration tests of consumers. |
-| `testing-tokio` | disabled | Within `nb_api::testing`, reveals the async helpers `NbTestEnv::configure_tokio` and `NbTestEnv::nb_command_async`. The crate's own tokio usage (in `NbClient`) is unconditional and does not depend on this flag. Pair with `testing` to reach the async helpers. |
+| `testing-tokio` | disabled | Within `nb_api::testing`, reveals the async helpers `NbTestEnv::configure_tokio` and `NbTestEnv::nb_command_async`. Pair with `testing` to reach the async helpers. |
 
-## Migrating to 0.5.0
+## Documentation 📚
 
-Pre-1.0 breaking changes ship without compatibility surface. The
-0.5.0 set: the `nb`-backed verbatim `String` surfaces are removed
-(use the `*_typed` counterparts), `import_note` takes a `&Path`
-with no `convert` parameter (file-only), and
-`Config::disable_git_signing` is removed (library git ops never
-sign). See the `0.5.0` section of
-[`CHANGELOG.md`](CHANGELOG.md) for the complete list with
-per-call-site migration notes.
+- API reference: <https://docs.rs/nb-api>
+- Changelog: <https://github.com/emcd/nb-api/blob/master/CHANGELOG.md>
 
-## License
+## Contribution 🤝
 
-[Apache 2.0](https://github.com/emcd/nb-api/blob/master/LICENSE)
+Contribution to this project is welcome! However, it must follow the [code of
+conduct](https://emcd.github.io/documentation-common/v1/sphinx-html/common/conduct.html)
+for the project.
 
-## Repository History
+Please file bug reports and feature requests in the [issue
+tracker](https://github.com/emcd/nb-api/issues) or submit
+[pull requests](https://github.com/emcd/nb-api/pulls) to
+improve the source code or documentation.
 
-This crate was extracted from
-[`emcd/nb-mcp-server`](https://github.com/emcd/nb-mcp-server), where it lived
-as a workspace member at `nb-api/`. The `nb-api 0.1.0` release was published
-from that repository.
+For development guidance and standards, please see the [development
+guide](https://emcd.github.io/documentation-common/v1/sphinx-html/common/contribution.html).
 
-Starting with `0.1.1`, `nb-api` is developed and published from this
-repository (`emcd/nb-api`). The split is governed by the
-[`split-nb-api-repository`](https://github.com/emcd/nb-mcp-server/blob/master/openspec/changes/split-nb-api-repository)
-OpenSpec proposal.
+## Additional Indicia
 
-Git history begins fresh in this repository. Pre-split history (the work
-extracted from `nb-mcp-server/nb-api/`) is preserved at
-[`emcd/nb-mcp-server`](https://github.com/emcd/nb-mcp-server) on the
-`master` branch. Archaeologists tracing the lineage of a particular change
-should look there first.
+[![Last Commit](https://img.shields.io/github/last-commit/emcd/nb-api)](https://github.com/emcd/nb-api/)
+[![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/copier-org/copier)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![Rust](https://img.shields.io/badge/language-Rust-orange?logo=rust)](https://www.rust-lang.org/)
+[![Downloads](https://img.shields.io/crates/d/nb-api)](https://crates.io/crates/nb-api/)
+
+## Other Projects by This Author 🌟
+
+* [agentmux](https://github.com/emcd/agentmux/) ([agentmux](https://crates.io/crates/agentmux/) on crates.io)
+
+  📡 Provides **relays for inter-agent communication** and a single pane of glass for managing multiple agent harness sessions.
+
+* [cistella](https://github.com/emcd/cistella/) ([cistella](https://crates.io/crates/cistella/) on crates.io)
+
+  🧺 A **sandboxing application** which **isolates agent sessions** via various technologies.
+
+* [nb-mcp-server](https://github.com/emcd/nb-mcp-server/) ([nb-mcp-server](https://crates.io/crates/nb-mcp-server/) on crates.io)
+
+  📓 An MCP server for `nb` notebooks offering **LLM-friendly note-taking**.
+
+* [python-accretive](https://github.com/emcd/python-accretive/) ([accretive](https://pypi.org/project/accretive/) on PyPI)
+
+  🌌 A Python library package which provides **accretive data structures** - collections which can grow but never shrink.
+
+* [python-classcore](https://github.com/emcd/python-classcore/) ([classcore](https://pypi.org/project/classcore/) on PyPI)
+
+  🏭 A Python library package which provides **foundational class factories and decorators** for providing classes with attributes immutability and concealment and other custom behaviors.
+
+* [python-detextive](https://github.com/emcd/python-detextive/) ([detextive](https://pypi.org/project/detextive/) on PyPI)
+
+  🕵️ A Python library which provides consolidated text detection capabilities for reliable content analysis. Offers MIME type detection, character set detection, and line separator processing.
+
+* [python-dynadoc](https://github.com/emcd/python-dynadoc/) ([dynadoc](https://pypi.org/project/dynadoc/) on PyPI)
+
+  📝 A Python library package which bridges the gap between **rich annotations** and **automatic documentation generation** with configurable renderers and support for reusable fragments.
+
+* [python-falsifier](https://github.com/emcd/python-falsifier/) ([falsifier](https://pypi.org/project/falsifier/) on PyPI)
+
+  🎭 A very simple Python library package which provides a **base class for falsey objects** - objects that evaluate to `False` in boolean contexts.
+
+* [python-frigid](https://github.com/emcd/python-frigid/) ([frigid](https://pypi.org/project/frigid/) on PyPI)
+
+  🔒 A Python library package which provides **immutable data structures** - collections which cannot be modified after creation.
+
+* [python-ictr](https://github.com/emcd/python-ictr/) ([ictr](https://pypi.org/project/ictr/) on PyPI)
+
+  🖋️ **Non-Intrusive Debugging** - A Python library which provides flavored traces, configuration hierarchies, customized outputs, and ready-made recipes for logging and debug printing.
+
+## License 📄
+
+This project is licensed under the terms of the Apache-2.0 license.
