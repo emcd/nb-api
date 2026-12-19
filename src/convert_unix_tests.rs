@@ -504,7 +504,7 @@ async fn child_rtmin_never_runs_parent_handler() {
 /// Held-writer arm must refuse ETXTBSY (decoded from the
 /// complete errpipe frame); the closed-writer control on
 /// the same copy/inputs converts.
-#[cfg(unix)]
+#[cfg(all(unix, target_os = "linux"))]
 #[tokio::test]
 async fn held_writer_helper_inner() {
     if std::env::var_os("NB_API_HELD_WRITER_HELPER").is_none() {
@@ -544,7 +544,7 @@ async fn held_writer_helper_inner() {
 /// or inherit the held writer. Demonstrates sufficiency of
 /// the mechanism, not historical attribution for any
 /// specific threaded-mode failure.
-#[cfg(unix)]
+#[cfg(all(unix, target_os = "linux"))]
 #[tokio::test]
 async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
     let exe = std::env::current_exe().expect("current exe");
