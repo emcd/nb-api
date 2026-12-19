@@ -579,42 +579,88 @@ async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
             .spawn()?;
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
         let mut grace_deadline: Option<std::time::Instant> = None;
+        let mut first_error: Option<std::io::Error> = None;
+        let mut kill_failed = false;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     return Ok::<_, std::io::Error>((
                         grace_deadline.is_some(),
+                        kill_failed,
+                        first_error.take(),
                         Some(status),
                     ));
                 },
                 Ok(None) => {
                     let now = std::time::Instant::now();
                     if grace_deadline.is_none() && now >= deadline {
-                        let _ = child.kill();
+                        if child.kill().is_err() {
+                            kill_failed = true;
+                        }
                         grace_deadline = Some(now + Duration::from_secs(5));
                     } else if let Some(grace) = grace_deadline
                         && now >= grace
                     {
-                        return Ok((true, None));
+                        // Grace expired with reap unconfirmed:
+                        // report unknown outcome, never assert
+                        // the kill succeeded.
+                        return Ok((
+                            true,
+                            kill_failed,
+                            first_error.take(),
+                            None,
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 },
                 Err(e) => {
-                    let _ = child.kill();
-                    return Err(e);
+                    // Preserve the first wait error and enter
+                    // the same bounded cleanup instead of
+                    // abandoning the child.
+                    if first_error.is_none() {
+                        first_error = Some(e);
+                    }
+                    let now = std::time::Instant::now();
+                    match grace_deadline {
+                        None => {
+                            if child.kill().is_err() {
+                                kill_failed = true;
+                            }
+                            grace_deadline =
+                                Some(now + Duration::from_secs(5));
+                        },
+                        Some(grace) if now >= grace => {
+                            return Ok((
+                                true,
+                                kill_failed,
+                                first_error.take(),
+                                None,
+                            ));
+                        },
+                        Some(_) => {},
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
                 },
             }
         }
     })
     .await
     .expect("helper task")
-    .expect("helper spawn/wait io");
-    let (timed_out, status) = output;
+    .expect("helper spawn io");
+    let (timed_out, kill_failed, first_error, status) = output;
     let stdout = fs::read_to_string(&stdout_path).unwrap_or_default();
     let stderr = fs::read_to_string(&stderr_path).unwrap_or_default();
+    if let Some(e) = first_error {
+        panic!(
+            "helper wait failed ({e}); kill_failed={kill_failed} \
+             reaped={status:?}: {stdout} {stderr}"
+        );
+    }
     assert!(
         !timed_out,
-        "helper timed out (killed, bounded reap): {stdout} {stderr}"
+        "helper exceeded deadline (kill_failed={kill_failed}, \
+         reap observed={}): {stdout} {stderr}",
+        status.is_some()
     );
     let status = status.expect("helper exited before deadline");
     assert!(status.success(), "helper failed: {stdout} {stderr}");
