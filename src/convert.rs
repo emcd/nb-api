@@ -613,7 +613,13 @@ fn drain_launch_watch(
                     break;
                 },
                 Ok(n) => watch.feed(&buf[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::Interrupted =>
+                {
+                    // Not ready yet, or interrupted before any
+                    // byte moved: retry next drain, never a
+                    // protocol failure.
                     break;
                 },
                 Err(_) => {
@@ -790,6 +796,8 @@ async fn convert_drive(
                         // Drain what's available into the watch.
                         drain_launch_watch(watch, errpipe);
                     },
+                    Some(Err(e))
+                        if e.kind() == std::io::ErrorKind::Interrupted => {},
                     Some(Err(_)) => watch.feed_error(),
                     None => {},
                 }
