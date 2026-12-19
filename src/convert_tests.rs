@@ -168,12 +168,14 @@ async fn shebangless_bare_name_fails_spawn_not_shell() {
 async fn missing_interpreter_is_spawn_failed_not_missing() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("nointerp");
-    let program = dir.join("pandoc");
-    fs::write(&program, "#!/nonexistent/nb-api-no-interpreter\necho hi\n")
-        .expect("write interpreter stub");
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-        .expect("chmod");
+    // Immutable checked-in fixture via symlink: the candidate
+    // is never written during the test, so no writable fd to
+    // it can exist at launch (no ETXTBSY window racing the
+    // ENOENT diagnostic assertion below).
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/missing_interpreter.sh");
+    std::os::unix::fs::symlink(&fixture, dir.join("pandoc"))
+        .expect("symlink missing-interpreter fixture");
     let err = convert_html_on_path(
         "<p>x</p>",
         "pandoc",

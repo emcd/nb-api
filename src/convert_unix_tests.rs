@@ -548,9 +548,24 @@ async fn held_writer_helper_inner() {
 #[tokio::test]
 async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
     let exe = std::env::current_exe().expect("current exe");
+    let dir = test_dir("etxtbsy-parent");
+    let stdout_path = dir.join("helper.stdout");
+    let stderr_path = dir.join("helper.stderr");
+    let run_paths = (stdout_path.clone(), stderr_path.clone());
+    // Bounded helper wait with output to private files (piped
+    // streams unread until exit could wedge a verbose helper
+    // on a full pipe; wait_with_output after kill could wait
+    // on inherited pipe writers unboundedly).
     let output = tokio::task::spawn_blocking(move || {
-        // Bounded helper wait: a wedged helper is killed and
-        // reaped rather than hanging the suite.
+        let (stdout_path, stderr_path) = run_paths;
+        let stdout_file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&stdout_path)?;
+        let stderr_file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&stderr_path)?;
         let mut child = std::process::Command::new(exe)
             .args([
                 "--exact",
@@ -559,35 +574,83 @@ async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
                 "--test-threads=1",
             ])
             .env("NB_API_HELD_WRITER_HELPER", "1")
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stdout(stdout_file)
+            .stderr(stderr_file)
             .spawn()?;
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let mut grace_deadline: Option<std::time::Instant> = None;
         loop {
-            match child.try_wait()? {
-                Some(_) => break,
-                None => {
-                    if std::time::Instant::now() >= deadline {
-                        child.kill()?;
-                        break;
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    return Ok::<_, std::io::Error>((
+                        grace_deadline.is_some(),
+                        Some(status),
+                    ));
+                },
+                Ok(None) => {
+                    let now = std::time::Instant::now();
+                    if grace_deadline.is_none() && now >= deadline {
+                        let _ = child.kill();
+                        grace_deadline = Some(now + Duration::from_secs(5));
+                    } else if let Some(grace) = grace_deadline
+                        && now >= grace
+                    {
+                        return Ok((true, None));
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 },
+                Err(e) => {
+                    let _ = child.kill();
+                    return Err(e);
+                },
             }
         }
-        child.wait_with_output()
     })
     .await
     .expect("helper task")
-    .expect("helper process runs");
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    .expect("helper spawn/wait io");
+    let (timed_out, status) = output;
+    let stdout = fs::read_to_string(&stdout_path).unwrap_or_default();
+    let stderr = fs::read_to_string(&stderr_path).unwrap_or_default();
     assert!(
-        output.status.success(),
-        "helper failed: {stdout} {}",
-        String::from_utf8_lossy(&output.stderr)
+        !timed_out,
+        "helper timed out (killed, bounded reap): {stdout} {stderr}"
     );
+    let status = status.expect("helper exited before deadline");
+    assert!(status.success(), "helper failed: {stdout} {stderr}");
     assert!(
         stdout.contains("ETXTBSY-ARM-OK"),
         "helper must execute both arms: {stdout}"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Terminal-drain regression: a complete errno frame already
+/// buffered in the pipe (written before any reactor polling)
+/// must decode synchronously in `drain_launch_watch` on a
+/// current-thread runtime, before the test ever yields.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn terminal_drain_decodes_buffered_frame_before_polling() {
+    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+
+    use super::convert_unix::set_nonblocking;
+
+    let (read_end, write_end) = create_pipe_pair().expect("errpipe pair");
+    set_nonblocking(read_end.as_raw_fd()).expect("nonblocking read end");
+    let ep = tokio::io::unix::AsyncFd::new(unsafe {
+        std::fs::File::from_raw_fd(read_end.into_raw_fd())
+    })
+    .expect("register errpipe");
+    let frame = libc::ENOENT.to_ne_bytes();
+    let written = unsafe {
+        libc::write(write_end.as_raw_fd(), frame.as_ptr().cast(), frame.len())
+    };
+    assert_eq!(written, 4, "frame write must be complete");
+    // No await between write and drain: readiness was never
+    // polled, so this exercises the raw terminal path only.
+    let mut watch = LaunchWatch::new();
+    let present = drain_launch_watch(&mut watch, &Some(ep));
+    assert!(present, "buffered frame must be present");
+    assert_eq!(watch.frame_errno(), Some(libc::ENOENT));
 }

@@ -767,6 +767,10 @@ fn drain_launch_watch(
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                     eintr_retries += 1;
                     if eintr_retries > 32 {
+                        // Exhaustion is a drain error, not a
+                        // clean no-frame observation: no
+                        // successful read ever happened.
+                        watch.feed_error();
                         break;
                     }
                 },

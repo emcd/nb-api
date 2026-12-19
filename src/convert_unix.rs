@@ -199,7 +199,7 @@ pub(super) fn create_pipe_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
 }
 
 #[cfg(unix)]
-fn set_nonblocking(fd: RawFd) -> std::io::Result<()> {
+pub(super) fn set_nonblocking(fd: RawFd) -> std::io::Result<()> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return Err(std::io::Error::last_os_error());
