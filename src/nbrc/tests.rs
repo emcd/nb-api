@@ -2,6 +2,7 @@ use super::{NbrcSelection, ResolutionMode, resolve_with, select_nb_dir};
 use crate::error::{IoErrorKind, NbError};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(unix)]
 use std::time::Duration;
 
 /// Parser contract: supported forms assign (last wins, empty
@@ -552,6 +553,8 @@ async fn resolve_explicit_rc_path() {
         .expect_err("unreadable rc must hard-error");
         match &err {
             NbError::Io { path, source } => {
+                #[cfg(not(unix))]
+                let _ = source;
                 assert_eq!(path, &home, "Io path names the rc");
                 #[cfg(unix)]
                 assert_eq!(
