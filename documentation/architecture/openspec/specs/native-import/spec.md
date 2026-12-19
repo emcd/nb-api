@@ -326,26 +326,28 @@ sandboxing is a deliberate divergence from `nb`, which
 converts unsandboxed. Builds without sandbox support SHALL
 fail closed (nonzero exit mapped per Bounded, sanitized
 conversion execution) and SHALL NOT be retried unsandboxed;
-no caller input SHALL disable sandboxing. On macOS,
-conversion SHALL refuse before any spawn with `spawn_failed`:
-the platform spawner dispatches a shell on ENOEXEC even for
-absolute paths, so no launch through it can guarantee direct
-no-shell execution (malformed or window-replaced files
-included); conversion is unsupported there pending a
-documented direct-launch implementation, a deliberate
-platform support limitation. On Linux with glibc below 2.24,
-a resolved converter SHALL likewise refuse `spawn_failed`
-before spawn (after resolution, so a missing converter still
-reports `pandoc_missing`): the spawner falls back to
-fork/`execvp` there, whose ENOEXEC handling
-shell-dispatches even absolute paths; glibc 2.24+ and
-non-glibc libcs launch directly. Approving a URL for
+no caller input SHALL disable sandboxing. On a qualified Unix
+target (Linux including MIPS ABIs, Android LP64, macOS, FreeBSD,
+NetBSD, OpenBSD), the converter SHALL be launched by directly
+executing the resolved executable file: launch SHALL NOT route
+through a process spawner whose exec-format-error handling can
+dispatch a shell or interpreter, so an unlaunchable malformed,
+wrong-platform, or truncated converter file (including one
+swapped in unlaunchable between resolution and launch) SHALL
+refuse typed (`spawn_failed`) without executing as a shell script
+and without side effects — on macOS and on Linux of any libc and
+libc version alike. On any other Unix target, conversion SHALL
+refuse with `spawn_failed` before fork (after resolution, so a
+missing converter still reports `pandoc_missing`) and SHALL
+create nothing. A converter file replaced by a valid
+executable is trusted host software, as the resolved `PATH`
+entry itself is; identity binding of the resolved file is not
+claimed. Approving a URL for
 fetch SHALL NOT be treated as approving converter-side
 retrieval, which never occurs. The `pandoc` executable itself
 is trusted host software: the sandbox confines what fetched
 content can make it do, not the binary. When `pandoc` is
-absent from `PATH` on a platform that resolves a converter
-(non-macOS), the system SHALL refuse with
+absent from `PATH`, the system SHALL refuse with
 `NbError::ConvertFailed` (category `pandoc_missing`) and
 create nothing. The conversion decision SHALL be made solely
 by the caller's `convert` flag: `Content-Type` and URL
@@ -391,31 +393,55 @@ filename extension SHALL NOT be consulted.
 
 #### Scenario: Missing pandoc refuses typed and pure
 
-- **WHEN** `convert` is `true`, the platform resolves a
-  converter (non-macOS), and no `pandoc` executable resolves
-  on `PATH`
+- **WHEN** `convert` is `true` and no `pandoc` executable
+  resolves on `PATH`
 - **THEN** the system SHALL return `ConvertFailed` with reason
   `pandoc_missing`, and SHALL create no note, no index edit, no
   commit, and — when the target notebook was missing — no
   notebook
 
-#### Scenario: macOS conversion refuses before spawn
+#### Scenario: macOS conversion launches and converts
 
-- **WHEN** the platform is macOS, `convert` is `true`, and the
+- **WHEN** the platform is macOS, `convert` is `true`, the
   import has passed the access-network, destination, and
-  UTF-8 admission gates
-- **THEN** the system SHALL return `ConvertFailed` with reason
-  `spawn_failed` before any converter resolution or spawn, and
-  SHALL create nothing
+  UTF-8 admission gates, and a stub converter records its
+  argv and emits canned Markdown
+- **THEN** the stub SHALL be launched by direct execution, a
+  new committed note SHALL exist whose content is exactly the
+  stub's stdout, and SHALL NOT refuse for platform reasons
 
-#### Scenario: Old-glibc Linux conversion refuses before spawn
+#### Scenario: Shebang-less candidate never executes as shell
 
-- **WHEN** the platform is Linux with glibc below 2.24,
-  `convert` is `true`, a converter resolves on `PATH`, and
-  the import has passed the access-network, destination, and
-  UTF-8 admission gates
+- **WHEN** the resolved converter candidate is an executable
+  file without a shebang whose payload would create a marker
+  file if interpreted by a shell, on a qualified Unix platform
+  including macOS (an unqualified target refuses `spawn_failed`
+  before fork with the same observable outcome)
 - **THEN** the system SHALL return `ConvertFailed` with reason
-  `spawn_failed` before spawn, and SHALL create nothing
+  `spawn_failed`, the marker SHALL NOT exist, and nothing
+  SHALL be created
+
+#### Scenario: Malformed candidate refuses without shell execution
+
+- **WHEN** the resolved converter candidate is malformed or
+  wrong-platform (for example accepted-magic bytes followed by
+  shell text whose payload would create a marker file), on a
+  qualified Unix platform including macOS (an unqualified target
+  refuses `spawn_failed` before fork with the same observable
+  outcome)
+- **THEN** the system SHALL return `ConvertFailed` with reason
+  `spawn_failed`, the marker SHALL NOT exist, and nothing
+  SHALL be created
+
+#### Scenario: Unqualified Unix target refuses before fork
+
+- **WHEN** the platform is a Unix target outside the qualified
+  set, `convert` is `true`, and the import has passed the
+  access-network, destination, and UTF-8 admission gates
+- **THEN** the system SHALL return `ConvertFailed` with reason
+  `spawn_failed` before any fork or converter execution (a
+  missing converter still reports `pandoc_missing`), and SHALL
+  create nothing
 
 #### Scenario: Unconverted path is unchanged
 
@@ -452,14 +478,38 @@ and SHALL NOT mask the primary category; the unreaped direct
 child remains for runtime/OS orphan handling. Caller
 cancellation (driving future dropped) SHALL request
 termination of the direct child via the drop guard
-(`kill_on_drop`, result discarded by the runtime): no
+(a best-effort kill attempt whose result is discarded): no
 synchronous-exit or guaranteed-reap claim is made at drop,
 and under supported fixture conditions the direct child's
 exit SHALL be observable within a bounded poll. The
-cleanup guarantee covers the direct converter child only. `ConvertFailed.reason` SHALL be one of the fixed
+cleanup guarantee covers the direct converter child only. The
+library SHALL own reaping of the direct converter child
+exclusively: no code outside this library SHALL reap a
+converter child owned by this library through any mechanism (no
+wildcard waits insofar as they can take the converter child, no
+SIGCHLD-ignore or `SA_NOCLDWAIT` auto-reaping), because a foreign
+reaper voiding that ownership can deliver a converter-intended
+signal to a recycled pid. This obligation persists from
+converter fork until the library reaper retires the child,
+including after the conversion future is dropped or its reap
+grace expires. While a conversion is in flight, the embedding
+process SHALL NOT fork workers that retain inherited
+descriptors (fork without prompt exec) on any Unix, since such
+copies hold live converter endpoints regardless of close-on-exec
+creation; prompt-exec launches need no coordination on atomic
+creation branches. On platforms without atomic close-on-exec
+descriptor creation (including macOS) the embedding process
+SHALL NOT launch subprocesses concurrently with a conversion
+spawn outside the library's own serialized conversion spawns.
+`pthread_atfork` handlers registered by the embedding process
+SHALL preserve the signal mask, dispositions, and descriptors
+they do not own, SHALL NOT invoke subprocess conversion, and
+prepare and parent handlers SHALL return promptly (see crate
+documentation host contracts). A reaper-observed foreign reap (`ECHILD`) with
+no other primary category SHALL surface as `pipe_failed`. `ConvertFailed.reason` SHALL be one of the fixed
 categories `pandoc_missing` (executable-resolution absence
-only), `spawn_failed` (any other spawn IO error),
-`pandoc_failed` (nonzero child exit, including early exit
+only), `spawn_failed` (any other launch failure, including
+fork, pipe, and exec failure), `pandoc_failed` (nonzero child exit, including early exit
 breaking the stdin pipe), `pipe_failed` (stdin/stdout/wait IO
 errors not explained by the child's exit), `timeout`
 (deadline expiry), `invalid_utf8` (non-UTF-8 stdout), and
@@ -524,6 +574,15 @@ failure SHALL create nothing.
   exit SHALL occur within a bounded poll, and no note, index
   edit, or commit SHALL be produced by the cancelled call
 
+#### Scenario: Reaper-observed foreign reap surfaces as pipe failure
+
+- **WHEN** the library reaper observes `ECHILD` (the converter
+  child absent without an exit report — host contract violated)
+  and no other primary failure category applies
+- **THEN** the system SHALL return `ConvertFailed` with reason
+  `pipe_failed` rather than reporting a verified reap, and
+  nothing SHALL be created
+
 #### Scenario: Opted-out convert spawns nothing
 
 - **WHEN** `access_network` is `false`, `convert` is `true`, and
@@ -574,3 +633,4 @@ changing nothing from the import.
   at snapshot
 - **THEN** the system SHALL return `PathCollision` and change
   nothing (no note, index edit, or commit from this import)
+
