@@ -120,9 +120,10 @@ pub(crate) async fn evaluate_nbrc(
     if !matches!(result.exit_code, brush_core::ExecutionExitCode::Success) {
         return Err(NbError::ValidationError {
             reason: format!(
-                "notebook rc `{}` exited unsuccessfully (exit code {}); refusing to resolve the store",
+                "notebook rc `{}` exited unsuccessfully (exit code {} [{}]); refusing to resolve the store",
                 rc_path.display(),
-                u8::from(result.exit_code)
+                u8::from(result.exit_code),
+                exit_code_label(result.exit_code)
             ),
             location: None,
         });
@@ -131,4 +132,22 @@ pub(crate) async fn evaluate_nbrc(
         .env_str("NB_DIR")
         .map(|v| v.into_owned())
         .filter(|v| !v.is_empty()))
+}
+
+/// Stable variant label for an evaluator exit code, retained
+/// alongside the numeric value so synthesized statuses
+/// (e.g. the stopped-job code) stay distinguishable from a
+/// script's explicit exit.
+fn exit_code_label(code: brush_core::ExecutionExitCode) -> &'static str {
+    match code {
+        brush_core::ExecutionExitCode::Success => "success",
+        brush_core::ExecutionExitCode::GeneralError => "general-error",
+        brush_core::ExecutionExitCode::InvalidUsage => "invalid-usage",
+        brush_core::ExecutionExitCode::CannotExecute => "cannot-execute",
+        brush_core::ExecutionExitCode::NotFound => "not-found",
+        brush_core::ExecutionExitCode::Interrupted => "interrupted",
+        brush_core::ExecutionExitCode::BrokenPipe => "broken-pipe",
+        brush_core::ExecutionExitCode::Unimplemented => "unimplemented",
+        brush_core::ExecutionExitCode::Custom(_) => "custom",
+    }
 }

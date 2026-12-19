@@ -32,98 +32,24 @@ pub(super) fn limits(timeout_ms: u64, max_output: usize) -> ConvertLimits {
     }
 }
 
-/// Shared mode-dispatch stub script. Written once per test
-/// process by `stub_program` and closed before any spawn, so
-/// no writable fd to the executable exists at launch time
-/// (a concurrently forked sibling inheriting a writable fd
-/// during a per-test `fs::write` would make execve fail
-/// ETXTBSY — see the held-writer pin in `convert_unix_tests`).
-/// Behavior is selected per test through `NB_API_STUB_MODE`
-/// plus `STUB_*` parameters, set under the serial lock.
+/// Links the checked-in conversion stub script into a
+/// test's private directory under a mode name and returns
+/// the symlink path to pass as the converter program. The
+/// script dispatches on its $0 basename and reads parameter
+/// data files (`count`, `exitcode`, `output`, `pid.txt`)
+/// beside the symlink — no process-global environment is
+/// mutated, and the checked-in executable is never opened
+/// for writing during tests, so no writable fd to it can
+/// exist at launch time (no ETXTBSY window).
 #[cfg(unix)]
-const STUB_SCRIPT: &str = r#"#!/bin/sh
-mode=${NB_API_STUB_MODE:-success}
-case "$mode" in
-  record)
-    if [ -n "$STUB_ARGV_FILE" ]; then printf '%s\n' "$@" > "$STUB_ARGV_FILE"; fi
-    cat > "${STUB_STDIN_FILE:-/dev/null}"
-    printf '# converted\n' ;;
-  output_before_input)
-    head -c "$STUB_COUNT" /dev/zero | tr '\0' 'b'
-    cat > /dev/null ;;
-  early_nonzero)
-    echo 'secret-stderr-token' >&2
-    exit "${STUB_EXIT:-3}" ;;
-  early_zero)
-    printf 'early\n' ;;
-  hang)
-    echo $$ > "$STUB_PID_FILE.tmp" && mv "$STUB_PID_FILE.tmp" "$STUB_PID_FILE"
-    exec sleep 60 ;;
-  pid_exit)
-    echo $$ > "$STUB_PID_FILE.tmp" && mv "$STUB_PID_FILE.tmp" "$STUB_PID_FILE"
-    exit 0 ;;
-  pid_cat)
-    echo $$ > "$STUB_PID_FILE.tmp" && mv "$STUB_PID_FILE.tmp" "$STUB_PID_FILE"
-    exec cat ;;
-  cap)
-    head -c "$STUB_COUNT" /dev/zero | tr '\0' 'x' ;;
-  badutf8)
-    printf '\377\376' ;;
-  envprobe)
-    printf '%s\n' "${GIT_DIR:-absent}" ;;
-  *)
-    cat > /dev/null
-    printf '%s\n' "${STUB_OUTPUT:-ok}" ;;
-esac
-"#;
-
-#[cfg(unix)]
-pub(super) fn stub_program() -> PathBuf {
-    static STUB: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    STUB.get_or_init(|| {
-        let dir = std::env::temp_dir()
-            .join(format!("nb-api-convert-stub-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("shared stub dir");
-        let program = dir.join("stub-pandoc.sh");
-        fs::write(&program, STUB_SCRIPT).expect("write shared stub");
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-            .expect("chmod shared stub");
-        program
-    })
-    .clone()
-}
-
-/// Selects the shared stub's mode and parameters for the
-/// next spawn. Caller holds `SERIAL` (process-global env).
-#[cfg(unix)]
-pub(super) fn set_stub_env(mode: &str, vars: &[(&str, &str)]) {
-    for key in [
-        "NB_API_STUB_MODE",
-        "STUB_ARGV_FILE",
-        "STUB_STDIN_FILE",
-        "STUB_COUNT",
-        "STUB_EXIT",
-        "STUB_PID_FILE",
-        "STUB_OUTPUT",
-    ] {
-        unsafe { std::env::remove_var(key) };
-    }
-    unsafe { std::env::set_var("NB_API_STUB_MODE", mode) };
-    for (key, value) in vars {
-        unsafe { std::env::set_var(key, value) };
-    }
-}
-
-#[cfg(unix)]
-pub(super) fn write_stub(dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let program = dir.join("stub-pandoc.sh");
-    fs::write(&program, body).expect("write stub");
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
-        .expect("chmod stub");
-    program
+pub(super) fn stub_program_for(dir: &Path, mode: &str) -> PathBuf {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/convert_stub.sh");
+    let link = dir.join(mode);
+    let _ = fs::remove_file(&link);
+    std::os::unix::fs::symlink(&script, &link)
+        .expect("symlink checked-in stub");
+    link
 }
 
 pub(super) fn reason_of(err: &NbError) -> &str {
@@ -432,14 +358,7 @@ async fn success_records_exact_argv_and_stdin() {
     let dir = test_dir("success");
     let argv_file = dir.join("argv.txt");
     let stdin_file = dir.join("stdin.txt");
-    set_stub_env(
-        "record",
-        &[
-            ("STUB_ARGV_FILE", argv_file.to_str().expect("utf8 path")),
-            ("STUB_STDIN_FILE", stdin_file.to_str().expect("utf8 path")),
-        ],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-record");
     let out = convert_html(
         "<html><body>hi</body></html>",
         program.to_str().expect("utf8 path"),
@@ -472,8 +391,8 @@ async fn success_records_exact_argv_and_stdin() {
 async fn output_before_input_completes_without_deadlock() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("interleave");
-    set_stub_env("output_before_input", &[("STUB_COUNT", "204800")]);
-    let program = stub_program();
+    fs::write(dir.join("count"), "204800").expect("write count");
+    let program = stub_program_for(&dir, "stub-output-before-input");
     let input = "a".repeat(204800);
     let out = tokio::time::timeout(
         Duration::from_secs(15),
@@ -496,8 +415,8 @@ async fn output_before_input_completes_without_deadlock() {
 async fn early_nonzero_exit_is_pandoc_failed_sanitized() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("earlyfail");
-    set_stub_env("early_nonzero", &[("STUB_EXIT", "3")]);
-    let program = stub_program();
+    fs::write(dir.join("exitcode"), "3").expect("write exitcode");
+    let program = stub_program_for(&dir, "stub-early-nonzero");
     let input = "a".repeat(204800);
     let err = tokio::time::timeout(
         Duration::from_secs(15),
@@ -523,8 +442,7 @@ async fn early_nonzero_exit_is_pandoc_failed_sanitized() {
 async fn early_zero_exit_converts_without_reading_input() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("earlyzero");
-    set_stub_env("early_zero", &[]);
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-early-zero");
     let input = "a".repeat(204800);
     let out = tokio::time::timeout(
         Duration::from_secs(15),
@@ -582,11 +500,7 @@ async fn hang_times_out_and_child_exits() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("hang");
     let pid_file = dir.join("pid.txt");
-    set_stub_env(
-        "hang",
-        &[("STUB_PID_FILE", pid_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-hang");
     let started = tokio::time::Instant::now();
     let err = tokio::time::timeout(
         Duration::from_secs(10),
@@ -623,11 +537,7 @@ async fn caller_cancellation_observed_child_exit() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("cancel");
     let pid_file = dir.join("pid.txt");
-    set_stub_env(
-        "hang",
-        &[("STUB_PID_FILE", pid_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-hang");
     let program_str = program.to_str().expect("utf8 path").to_string();
     // Blocked-write shape: the stub never reads stdin and the
     // input far exceeds pipe capacity, so the writer is parked
@@ -676,8 +586,8 @@ async fn caller_cancellation_observed_child_exit() {
 async fn exact_cap_admits_and_cap_plus_one_refuses() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("cap");
-    set_stub_env("cap", &[("STUB_COUNT", "64")]);
-    let program = stub_program();
+    fs::write(dir.join("count"), "64").expect("write count");
+    let program = stub_program_for(&dir, "stub-cap");
     let program_str = program.to_str().expect("utf8 path");
     let out = convert_html("<p>x</p>", program_str, &limits(5000, 64))
         .await
@@ -695,8 +605,7 @@ async fn exact_cap_admits_and_cap_plus_one_refuses() {
 async fn invalid_utf8_stdout_is_sanitized() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("badutf8");
-    set_stub_env("badutf8", &[]);
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-badutf8");
     let err = convert_html(
         "<p>x</p>",
         program.to_str().expect("utf8 path"),

@@ -1,7 +1,7 @@
+#[cfg(all(unix, feature = "testing"))]
+use super::tests::stub_program_for;
 #[cfg(feature = "testing")]
 use super::tests::{SERIAL, reason_of, test_dir};
-#[cfg(all(unix, feature = "testing"))]
-use super::tests::{set_stub_env, stub_program};
 #[cfg(feature = "testing")]
 use super::*;
 #[cfg(feature = "testing")]
@@ -112,11 +112,7 @@ async fn converted_import_commits_stub_markdown() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let dir = test_dir("import-ok");
     let argv_file = dir.join("argv.txt");
-    set_stub_env(
-        "record",
-        &[("STUB_ARGV_FILE", argv_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-record");
     let program_str = program.to_str().expect("utf8 path").to_string();
 
     let (port, hits) = serve_once(b"<html><body>hi</body></html>");
@@ -267,11 +263,7 @@ async fn non_utf8_body_refuses_before_spawn() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let dir = test_dir("import-nonutf8");
     let argv_file = dir.join("argv.txt");
-    set_stub_env(
-        "record",
-        &[("STUB_ARGV_FILE", argv_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-record");
     let program_str = program.to_str().expect("utf8 path").to_string();
 
     let (port, _hits) = serve_once(&[0xff, 0xfe, 0x00, 0x01]);
@@ -320,11 +312,7 @@ async fn opted_out_convert_spawns_nothing() {
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let dir = test_dir("import-optout");
     let argv_file = dir.join("argv.txt");
-    set_stub_env(
-        "record",
-        &[("STUB_ARGV_FILE", argv_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-record");
     let program_str = program.to_str().expect("utf8 path").to_string();
 
     let (port, hits) = serve_once(b"<html><body>hi</body></html>");
@@ -374,8 +362,7 @@ async fn converted_override_wins_and_collision_is_hard() {
 
     let env = NbTestEnv::new_hermetic().expect("native fixture");
     let dir = test_dir("import-override");
-    set_stub_env("record", &[]);
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-record");
     let program_str = program.to_str().expect("utf8 path").to_string();
     let root = env.nb_dir().join(env.notebook());
     ensure_git_identity(&root);

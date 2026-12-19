@@ -6,8 +6,7 @@
 
 use super::convert_unix::{SCAN_BOUND, create_pipe_pair, prepare_spawn};
 use super::tests::{
-    SERIAL, limits, reason_of, set_stub_env, stub_program, test_dir,
-    wait_pid_exited, write_stub,
+    SERIAL, limits, reason_of, stub_program_for, test_dir, wait_pid_exited,
 };
 use super::*;
 use std::fs;
@@ -149,8 +148,8 @@ async fn withheld_errpipe_eof_conversion_completes() {
     // directions: the concurrent handshake must not gate the
     // data plane on errpipe EOF (the seam retains a writer
     // dup in the parent past child exit).
-    set_stub_env("output_before_input", &[("STUB_COUNT", "204800")]);
-    let program = stub_program();
+    fs::write(dir.join("count"), "204800").expect("write count");
+    let program = stub_program_for(&dir, "stub-output-before-input");
     let input = "a".repeat(204800);
     let seam = SpawnSeam {
         withhold_errpipe_eof: true,
@@ -178,12 +177,7 @@ async fn withheld_errpipe_eof_conversion_completes() {
 async fn retained_stdin_writer_times_out_bounded() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("retained-stdin");
-    let pid_file = dir.join("pid.txt");
-    set_stub_env(
-        "pid_cat",
-        &[("STUB_PID_FILE", pid_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-pid-cat");
     // The seam retains a dup of the stdin write end in the
     // parent past the drive's own close, so the converter
     // never sees EOF (an H2-violating fork-retained copy):
@@ -220,8 +214,7 @@ async fn retained_stdin_writer_times_out_bounded() {
 async fn git_env_never_reaches_converter() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("gitenv");
-    set_stub_env("envprobe", &[]);
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-envprobe");
     let prior = std::env::var_os("GIT_DIR");
     unsafe { std::env::set_var("GIT_DIR", "/poison") };
     let result = convert_html(
@@ -247,11 +240,7 @@ async fn reaped_unobserved_exit_suppresses_kill_requests() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("reaped-unobserved");
     let pid_file = dir.join("pid.txt");
-    set_stub_env(
-        "pid_exit",
-        &[("STUB_PID_FILE", pid_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-pid-exit");
     let spawned =
         spawn_convert(&program, &limits(5000, 1024), SpawnSeam::default())
             .expect("spawn immediate-exit stub");
@@ -290,11 +279,7 @@ async fn running_child_cancellation_still_requests_kill() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("running-cancel");
     let pid_file = dir.join("pid.txt");
-    set_stub_env(
-        "hang",
-        &[("STUB_PID_FILE", pid_file.to_str().expect("utf8 path"))],
-    );
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-hang");
     let mut spawned =
         spawn_convert(&program, &limits(5000, 1024), SpawnSeam::default())
             .expect("spawn hanging stub");
@@ -336,17 +321,15 @@ async fn running_child_cancellation_still_requests_kill() {
 #[cfg(unix)]
 #[tokio::test]
 async fn overlapping_conversions_complete_concurrently() {
-    // Serial lock taken only to own the shared stub's env
-    // selection; the two conversions themselves still overlap.
+    // No serial lock and no shared env: each conversion gets
+    // its own symlink+parameter dir; the two conversions run
+    // genuinely concurrently.
     // Exercises overlapping spawn windows (internal
     // serialization on the non-atomic branch).
     let dir1 = test_dir("overlap1");
     let dir2 = test_dir("overlap2");
-    let _serial = SERIAL.lock().await;
-    set_stub_env("success", &[("STUB_OUTPUT", "ok")]);
-    let shared = stub_program();
-    let p1 = shared.clone();
-    let p2 = shared;
+    let p1 = stub_program_for(&dir1, "stub-success");
+    let p2 = stub_program_for(&dir2, "stub-success");
     let lim = limits(5000, 1024);
     let (r1, r2) = tokio::join!(
         convert_html("<p>a</p>", p1.to_str().expect("utf8 path"), &lim),
@@ -416,8 +399,7 @@ async fn child_signal_case(signo: i32) -> (String, String, i32, PathBuf) {
         .expect("marker open");
     HANDLER_FD.store(marker_file.as_raw_fd(), Ordering::SeqCst);
     let old_handler = install_pid_handler(signo);
-    set_stub_env("success", &[("STUB_OUTPUT", "must-not-run")]);
-    let program = stub_program();
+    let program = stub_program_for(&dir, "stub-success");
     let program_str = program.to_str().expect("utf8 path").to_string();
     let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
     let seam = SpawnSeam {
@@ -526,8 +508,7 @@ async fn child_rtmin_never_runs_parent_handler() {
 async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
     let _serial = SERIAL.lock().await;
     let dir = test_dir("etxtbsy");
-    let program =
-        write_stub(&dir, "#!/bin/sh\ncat > /dev/null\nprintf 'ok\\n'\n");
+    let program = stub_program_for(&dir, "stub-success");
     let program_str = program.to_str().expect("utf8 path");
     let writer = fs::OpenOptions::new()
         .write(true)
