@@ -781,7 +781,7 @@ async fn evaluate_empty_seed_keeps_export_for_children() {
     let home = scratch_home("export-empty");
     let rc = write_rc(
         &home,
-        "if printenv NB_DIR >/dev/null 2>&1; then NB_DIR=/stores/seen; else NB_DIR=/stores/unseen; fi\n",
+        "if printenv NB_DIR >/dev/null 2>&1; then NB_DIR=/stores/seen; else st=$?; NB_DIR=/stores/unseen:$st; fi\n",
     );
     let result =
         super::evaluate::evaluate_nbrc(&rc, &home, Some(String::new())).await;

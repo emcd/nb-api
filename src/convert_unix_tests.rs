@@ -496,24 +496,30 @@ async fn child_rtmin_never_runs_parent_handler() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Controlled ETXTBSY signature: with a writable fd held open
-/// to the stub script in this same process, execve refuses
-/// ETXTBSY and the launch surfaces `spawn_failed` with the
-/// complete-frame errno decoded in diagnostics. The paired
-/// closed-writer control on the same stub/inputs converts.
-/// (Demonstrates sufficiency of the mechanism, not historical
-/// attribution for any specific threaded-mode failure.)
+/// ETXTBSY experiment helper, executed only in an isolated
+/// re-exec of this test binary (see the parent pin below):
+/// in that process there are no concurrent forks, and the
+/// stub under test is a private disposable copy — never the
+/// shared checked-in inode other tests exec concurrently.
+/// Held-writer arm must refuse ETXTBSY (decoded from the
+/// complete errpipe frame); the closed-writer control on
+/// the same copy/inputs converts.
 #[cfg(unix)]
 #[tokio::test]
-async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
-    let _serial = SERIAL.lock().await;
-    let dir = test_dir("etxtbsy");
-    let program = stub_program_for(&dir, "stub-success");
+async fn held_writer_helper_inner() {
+    if std::env::var_os("NB_API_HELD_WRITER_HELPER").is_none() {
+        return;
+    }
+    let dir = test_dir("etxtbsy-helper");
+    let program = dir.join("stub-success");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/convert_stub.sh");
+    fs::copy(&script, &program).expect("copy stub script");
     let program_str = program.to_str().expect("utf8 path");
     let writer = fs::OpenOptions::new()
         .write(true)
         .open(&program)
-        .expect("hold stub writable fd");
+        .expect("hold private copy writable");
     let err = convert_html("<p>x</p>", program_str, &limits(5000, 1024))
         .await
         .expect_err("held-writable stub must refuse exec");
@@ -527,7 +533,43 @@ async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
     drop(writer);
     let out = convert_html("<p>x</p>", program_str, &limits(5000, 1024))
         .await
-        .expect("closed-writer control converts with same stub/inputs");
+        .expect("closed-writer control converts with same copy/inputs");
     assert_eq!(out, "ok\n");
     let _ = fs::remove_dir_all(&dir);
+    println!("ETXTBSY-ARM-OK");
+}
+
+/// Controlled ETXTBSY signature, run in an isolated helper
+/// process (above) so no sibling process/thread can observe
+/// or inherit the held writer. Demonstrates sufficiency of
+/// the mechanism, not historical attribution for any
+/// specific threaded-mode failure.
+#[cfg(unix)]
+#[tokio::test]
+async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
+    let exe = std::env::current_exe().expect("current exe");
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "convert::unix_tests::held_writer_helper_inner",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("NB_API_HELD_WRITER_HELPER", "1")
+            .output()
+    })
+    .await
+    .expect("helper task")
+    .expect("helper process runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "helper failed: {stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("ETXTBSY-ARM-OK"),
+        "helper must execute both arms: {stdout}"
+    );
 }

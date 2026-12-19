@@ -664,10 +664,16 @@ fn drain_launch_watch(
             }
             let want = 4 - watch.frame_len();
             let mut buf = [0u8; 4];
-            let result = ep.try_io(tokio::io::Interest::READABLE, |inner| {
+            // Raw read on the O_NONBLOCK errpipe fd: bypasses
+            // mio readiness state (a `readable()` guard dropped
+            // by the branch arm clears the ready bit, after
+            // which `try_io` would report WouldBlock despite
+            // bytes being buffered — losing complete frames at
+            // terminal drain and misclassifying launch failure).
+            let result = {
                 let n = unsafe {
                     libc::read(
-                        inner.as_raw_fd(),
+                        ep.get_ref().as_raw_fd(),
                         buf.as_mut_ptr().cast(),
                         want,
                     )
@@ -677,7 +683,7 @@ fn drain_launch_watch(
                 } else {
                     Ok(n as usize)
                 }
-            });
+            };
             match result {
                 Ok(0) => {
                     watch.feed_eof();
