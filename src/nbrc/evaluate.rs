@@ -120,8 +120,9 @@ pub(crate) async fn evaluate_nbrc(
     if !matches!(result.exit_code, brush_core::ExecutionExitCode::Success) {
         return Err(NbError::ValidationError {
             reason: format!(
-                "notebook rc `{}` exited unsuccessfully; refusing to resolve the store",
-                rc_path.display()
+                "notebook rc `{}` exited unsuccessfully (exit code {}); refusing to resolve the store",
+                rc_path.display(),
+                u8::from(result.exit_code)
             ),
             location: None,
         });

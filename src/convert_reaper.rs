@@ -147,7 +147,13 @@ pub(super) fn spawn_reaper(
         });
     match spawned {
         Ok(_) => Some(rx),
-        Err(_) => None,
+        Err(e) => {
+            super::record_spawn_diagnostic(
+                super::DIAG_STAGE_REAPER,
+                e.raw_os_error().unwrap_or(-1),
+            );
+            None
+        },
     }
 }
 

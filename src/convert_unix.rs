@@ -311,7 +311,10 @@ pub(super) fn prepare_spawn(
 ) -> Result<PreparedSpawn, NbError> {
     use std::os::unix::ffi::OsStrExt;
 
-    let spawn_failed = || convert_failed(CAT_SPAWN_FAILED);
+    let spawn_failed = || {
+        super::record_spawn_diagnostic(super::DIAG_STAGE_PREP, child_errno());
+        convert_failed(CAT_SPAWN_FAILED)
+    };
 
     // argv: resolved path as argv[0] (parity with
     // `Command::new(resolved)`), then the fixed list.
@@ -709,7 +712,6 @@ pub(super) fn spawn_unix(
     limits: &ConvertLimits,
     mut seam: SpawnSeam,
 ) -> Result<Spawned, NbError> {
-    let spawn_failed = || convert_failed(CAT_SPAWN_FAILED);
     let mut prep = prepare_spawn(resolved)?;
     let old_mask = block_all_signals()?;
     // SAFETY: prep values are fully initialized pre-fork; the
@@ -717,8 +719,9 @@ pub(super) fn spawn_unix(
     // and diverges (exec/_exit).
     let pid = unsafe { libc::fork() };
     if pid < 0 {
+        super::record_spawn_diagnostic(super::DIAG_STAGE_FORK, child_errno());
         restore_mask(&old_mask);
-        return Err(spawn_failed());
+        return Err(convert_failed(CAT_SPAWN_FAILED));
     }
     if pid == 0 {
         unsafe {
@@ -766,12 +769,16 @@ pub(super) fn spawn_unix(
     // present while the handle lives; never read).
     let guard_read = match dup_cloexec_at_least(kill_r, 3) {
         Ok(fd) => unsafe { OwnedFd::from_raw_fd(fd) },
-        Err(_) => {
+        Err(e) => {
+            super::record_spawn_diagnostic(
+                super::DIAG_STAGE_WRAP,
+                e.raw_os_error().unwrap_or(-1),
+            );
             kill_and_reap_raw(pid, limits.reap_grace);
             for fd in [stdin_w, stdout_r, err_r, kill_r, kill_w] {
                 unsafe { libc::close(fd) };
             }
-            return Err(spawn_failed());
+            return Err(convert_failed(CAT_SPAWN_FAILED));
         },
     };
     // Register parent pipe ends before the reaper exists, so
@@ -794,12 +801,16 @@ pub(super) fn spawn_unix(
     let (stdin_async, stdout_async, err_async) = match registration {
         (Ok(w), Ok(r), Ok(e)) => (w, r, e),
         _ => {
+            super::record_spawn_diagnostic(
+                super::DIAG_STAGE_WRAP,
+                child_errno(),
+            );
             kill_and_reap_raw(pid, limits.reap_grace);
             unsafe {
                 libc::close(kill_r);
                 libc::close(kill_w);
             }
-            return Err(spawn_failed());
+            return Err(convert_failed(CAT_SPAWN_FAILED));
         },
     };
     let kill_read = unsafe { OwnedFd::from_raw_fd(kill_r) };
@@ -809,7 +820,7 @@ pub(super) fn spawn_unix(
         Some(rx) => rx,
         None => {
             kill_and_reap_raw(pid, limits.reap_grace);
-            return Err(spawn_failed());
+            return Err(convert_failed(CAT_SPAWN_FAILED));
         },
     };
     let handle = UnixHandle {

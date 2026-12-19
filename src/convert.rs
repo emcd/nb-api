@@ -339,6 +339,61 @@ async fn terminate_bounded(child: &mut ConvertChild, grace: Duration) {
     let _ = tokio::time::timeout(grace, child.wait()).await;
 }
 
+/// Spawn-failure stage codes for test-only diagnostics
+/// (which launch stage produced a `spawn_failed`, with the
+/// raw errno; production errors stay sanitized).
+pub(super) const DIAG_STAGE_PREP: u8 = 0;
+pub(super) const DIAG_STAGE_FORK: u8 = 1;
+#[cfg(test)]
+pub(super) const DIAG_STAGE_FRAME: u8 = 2;
+pub(super) const DIAG_STAGE_REAPER: u8 = 3;
+pub(super) const DIAG_STAGE_WRAP: u8 = 4;
+
+#[cfg(test)]
+static LAST_SPAWN_DIAGNOSTIC: std::sync::Mutex<Option<(u8, i32)>> =
+    std::sync::Mutex::new(None);
+
+/// Records the most recent spawn-failure stage/errno for
+/// test diagnostics. No-op outside tests.
+pub(super) fn record_spawn_diagnostic(stage: u8, errno: i32) {
+    #[cfg(test)]
+    if let Ok(mut slot) = LAST_SPAWN_DIAGNOSTIC.lock() {
+        *slot = Some((stage, errno));
+    }
+    #[cfg(not(test))]
+    {
+        let _ = (stage, errno);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn spawn_diagnostic() -> Option<(u8, i32)> {
+    LAST_SPAWN_DIAGNOSTIC
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .to_owned()
+}
+
+/// Chooses the terminal category: a present launch frame
+/// (complete or partial) overrides the primary category with
+/// `spawn_failed`; otherwise the primary stands.
+fn classify_launch(
+    frame: bool,
+    watch: &LaunchWatch,
+    primary: &'static str,
+) -> &'static str {
+    #[cfg(not(test))]
+    let _ = watch;
+    #[cfg(test)]
+    if frame {
+        record_spawn_diagnostic(
+            DIAG_STAGE_FRAME,
+            watch.frame_errno().unwrap_or(-1),
+        );
+    }
+    if frame { CAT_SPAWN_FAILED } else { primary }
+}
+
 /// Pure launch-watch state machine for the errpipe protocol:
 /// a single 4-byte errno frame (accumulated across reads; no
 /// transport atomicity assumed), EOF, or a protocol error.
@@ -346,6 +401,7 @@ async fn terminate_bounded(child: &mut ConvertChild, grace: Duration) {
 /// protocol error) latches `spawn_failed`; EOF with no frame
 /// confirms exec; clean terminal drain classifies by exit.
 pub(super) struct LaunchWatch {
+    frame: [u8; 4],
     frame_len: usize,
     eof: bool,
     proto_error: bool,
@@ -361,6 +417,7 @@ pub(super) enum LaunchVerdict {
 impl LaunchWatch {
     fn new() -> Self {
         Self {
+            frame: [0u8; 4],
             frame_len: 0,
             eof: false,
             proto_error: false,
@@ -371,7 +428,21 @@ impl LaunchWatch {
     fn feed(&mut self, chunk: &[u8]) {
         let want = 4usize.saturating_sub(self.frame_len);
         let take = want.min(chunk.len());
+        self.frame[self.frame_len..self.frame_len + take]
+            .copy_from_slice(&chunk[..take]);
         self.frame_len += take;
+    }
+
+    /// Decodes the errno from a *complete* frame only;
+    /// partial frames and protocol errors yield `None`
+    /// (test diagnostics; production consumes presence only).
+    #[cfg(test)]
+    fn frame_errno(&self) -> Option<i32> {
+        if self.frame_len >= 4 && !self.proto_error {
+            Some(i32::from_ne_bytes(self.frame))
+        } else {
+            None
+        }
     }
 
     #[cfg(any(unix, test))]
@@ -688,15 +759,20 @@ async fn convert_drive(
             if !exit_ok {
                 terminate_bounded(child, limits.reap_grace).await;
             }
-            return Err(convert_failed(if frame {
-                CAT_SPAWN_FAILED
-            } else {
-                CAT_TIMEOUT
-            }));
+            return Err(convert_failed(classify_launch(
+                frame,
+                watch,
+                CAT_TIMEOUT,
+            )));
         }
         // A complete errno frame latches spawn failure even
         // if the exit branch would classify the death.
         if watch.verdict() == LaunchVerdict::Failed {
+            #[cfg(test)]
+            record_spawn_diagnostic(
+                DIAG_STAGE_FRAME,
+                watch.frame_errno().unwrap_or(-1),
+            );
             if !exit_ok {
                 terminate_bounded(child, limits.reap_grace).await;
             }
@@ -720,11 +796,7 @@ async fn convert_drive(
                         if !exit_ok {
                             let frame = drain_launch_watch(watch, errpipe);
                             terminate_bounded(child, limits.reap_grace).await;
-                            return Err(convert_failed(if frame {
-                                CAT_SPAWN_FAILED
-                            } else {
-                                CAT_PIPE_FAILED
-                            }));
+                            return Err(convert_failed(classify_launch(frame, watch, CAT_PIPE_FAILED)));
                         }
                     },
                 }
@@ -740,11 +812,7 @@ async fn convert_drive(
                             if !exit_ok {
                                 terminate_bounded(child, limits.reap_grace).await;
                             }
-                            return Err(convert_failed(if frame {
-                                CAT_SPAWN_FAILED
-                            } else {
-                                CAT_OUTPUT_TOO_LARGE
-                            }));
+                            return Err(convert_failed(classify_launch(frame, watch, CAT_OUTPUT_TOO_LARGE)));
                         }
                         out.extend_from_slice(&buf[..n]);
                     },
@@ -753,11 +821,7 @@ async fn convert_drive(
                         if !exit_ok {
                             terminate_bounded(child, limits.reap_grace).await;
                         }
-                        return Err(convert_failed(if frame {
-                            CAT_SPAWN_FAILED
-                        } else {
-                            CAT_PIPE_FAILED
-                        }));
+                        return Err(convert_failed(classify_launch(frame, watch, CAT_PIPE_FAILED)));
                     },
                 }
             },
@@ -771,22 +835,14 @@ async fn convert_drive(
                     },
                     WaitOutcome::Failure => {
                         let frame = drain_launch_watch(watch, errpipe);
-                        return Err(convert_failed(if frame {
-                            CAT_SPAWN_FAILED
-                        } else {
-                            CAT_PANDOC_FAILED
-                        }));
+                        return Err(convert_failed(classify_launch(frame, watch, CAT_PANDOC_FAILED)));
                     },
                     WaitOutcome::Gone => {
                         let frame = drain_launch_watch(watch, errpipe);
                         if !exit_ok {
                             terminate_bounded(child, limits.reap_grace).await;
                         }
-                        return Err(convert_failed(if frame {
-                            CAT_SPAWN_FAILED
-                        } else {
-                            CAT_PIPE_FAILED
-                        }));
+                        return Err(convert_failed(classify_launch(frame, watch, CAT_PIPE_FAILED)));
                     },
                 }
             },
@@ -807,11 +863,7 @@ async fn convert_drive(
                 if !exit_ok {
                     terminate_bounded(child, limits.reap_grace).await;
                 }
-                return Err(convert_failed(if frame {
-                    CAT_SPAWN_FAILED
-                } else {
-                    CAT_TIMEOUT
-                }));
+                return Err(convert_failed(classify_launch(frame, watch, CAT_TIMEOUT)));
             },
         }
     }
@@ -819,6 +871,11 @@ async fn convert_drive(
     // Success is never admitted over a launch frame (a failed
     // exec exits nonzero, so this is defense in depth).
     if drain_launch_watch(watch, errpipe) {
+        #[cfg(test)]
+        record_spawn_diagnostic(
+            DIAG_STAGE_FRAME,
+            watch.frame_errno().unwrap_or(-1),
+        );
         return Err(convert_failed(CAT_SPAWN_FAILED));
     }
     String::from_utf8(out).map_err(|_| convert_failed(CAT_INVALID_UTF8))
