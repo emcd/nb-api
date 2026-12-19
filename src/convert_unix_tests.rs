@@ -549,7 +549,9 @@ async fn held_writer_helper_inner() {
 async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
     let exe = std::env::current_exe().expect("current exe");
     let output = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(exe)
+        // Bounded helper wait: a wedged helper is killed and
+        // reaped rather than hanging the suite.
+        let mut child = std::process::Command::new(exe)
             .args([
                 "--exact",
                 "convert::unix_tests::held_writer_helper_inner",
@@ -557,7 +559,23 @@ async fn held_writable_stub_fd_refuses_exec_then_clean_control() {
                 "--test-threads=1",
             ])
             .env("NB_API_HELD_WRITER_HELPER", "1")
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            match child.try_wait()? {
+                Some(_) => break,
+                None => {
+                    if std::time::Instant::now() >= deadline {
+                        child.kill()?;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                },
+            }
+        }
+        child.wait_with_output()
     })
     .await
     .expect("helper task")

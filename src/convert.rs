@@ -342,11 +342,15 @@ async fn terminate_bounded(child: &mut ConvertChild, grace: Duration) {
 /// Spawn-failure stage codes for test-only diagnostics
 /// (which launch stage produced a `spawn_failed`, with the
 /// raw errno; production errors stay sanitized).
+#[cfg(unix)]
 pub(super) const DIAG_STAGE_PREP: u8 = 0;
+#[cfg(unix)]
 pub(super) const DIAG_STAGE_FORK: u8 = 1;
 #[cfg(test)]
 pub(super) const DIAG_STAGE_FRAME: u8 = 2;
+#[cfg(unix)]
 pub(super) const DIAG_STAGE_REAPER: u8 = 3;
+#[cfg(unix)]
 pub(super) const DIAG_STAGE_WRAP: u8 = 4;
 
 #[cfg(test)]
@@ -355,6 +359,7 @@ static LAST_SPAWN_DIAGNOSTIC: std::sync::Mutex<Option<(u8, i32)>> =
 
 /// Records the most recent spawn-failure stage/errno for
 /// test diagnostics. No-op outside tests.
+#[cfg(any(unix, test))]
 pub(super) fn record_spawn_diagnostic(stage: u8, errno: i32) {
     #[cfg(test)]
     if let Ok(mut slot) = LAST_SPAWN_DIAGNOSTIC.lock() {
@@ -366,7 +371,7 @@ pub(super) fn record_spawn_diagnostic(stage: u8, errno: i32) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn spawn_diagnostic() -> Option<(u8, i32)> {
     LAST_SPAWN_DIAGNOSTIC
         .lock()
@@ -401,6 +406,7 @@ fn classify_launch(
 /// protocol error) latches `spawn_failed`; EOF with no frame
 /// confirms exec; clean terminal drain classifies by exit.
 pub(super) struct LaunchWatch {
+    #[allow(dead_code)]
     frame: [u8; 4],
     frame_len: usize,
     eof: bool,
@@ -488,17 +494,23 @@ type ErrPipe = tokio::io::unix::AsyncFd<std::fs::File>;
 #[cfg(not(unix))]
 type ErrPipe = ();
 
-/// Waits until the errpipe is readable (Unix); off Unix the
-/// watch can never become ready and this stays pending.
-async fn wait_errpipe_readable(
-    errpipe: &Option<ErrPipe>,
-) -> Option<std::io::Result<()>> {
+/// Errpipe readiness guard (Unix); unit off Unix.
+#[cfg(unix)]
+type ErrGuard<'a> = tokio::io::unix::AsyncFdReadyGuard<'a, std::fs::File>;
+#[cfg(not(unix))]
+type ErrGuard<'a> = ();
+
+/// Waits until the errpipe is readable, retaining the guard
+/// so the branch arm can drain through it (a WouldBlock from
+/// the guard-scoped drain clears readiness instead of
+/// leaving stale readiness to spin on). Off Unix the watch
+/// can never become ready and this stays pending.
+async fn wait_errpipe_guard<'a>(
+    errpipe: &'a Option<ErrPipe>,
+) -> Option<std::io::Result<ErrGuard<'a>>> {
     #[cfg(unix)]
     match errpipe.as_ref() {
-        Some(ep) => Some(match ep.readable().await {
-            Ok(_) => Ok(()),
-            Err(e) => Err(e),
-        }),
+        Some(ep) => Some(ep.readable().await),
         None => std::future::pending().await,
     }
     #[cfg(not(unix))]
@@ -507,6 +519,62 @@ async fn wait_errpipe_readable(
         std::future::pending().await
     }
 }
+
+/// Drains available errpipe bytes through a readiness guard
+/// (branch-arm path). Guard-scoped `try_io` clears readiness
+/// on WouldBlock, so a false-positive wake cannot spin.
+#[cfg(unix)]
+fn drain_errpipe_guard(watch: &mut LaunchWatch, guard: &mut ErrGuard<'_>) {
+    let mut eintr_retries = 0u32;
+    loop {
+        if watch.frame_len() >= 4 || watch.eof {
+            break;
+        }
+        let want = 4 - watch.frame_len();
+        let mut buf = [0u8; 4];
+        let result = guard.try_io(|inner| {
+            let n = unsafe {
+                libc::read(
+                    inner.get_ref().as_raw_fd(),
+                    buf.as_mut_ptr().cast(),
+                    want,
+                )
+            };
+            if n < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(n as usize)
+            }
+        });
+        match result {
+            Ok(Ok(0)) => {
+                watch.feed_eof();
+                break;
+            },
+            Ok(Ok(n)) => {
+                eintr_retries = 0;
+                watch.feed(&buf[..n]);
+            },
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::Interrupted => {
+                eintr_retries += 1;
+                if eintr_retries > 32 {
+                    break;
+                }
+            },
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                break;
+            },
+            Ok(Err(_)) => {
+                watch.feed_error();
+                break;
+            },
+            Err(_) => break,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn drain_errpipe_guard(_watch: &mut LaunchWatch, _guard: &mut ErrGuard<'_>) {}
 
 /// Result of a successful spawn: the child handle plus the
 /// boxed stdin/stdout drive ends and, on Unix, the errpipe
@@ -658,6 +726,7 @@ fn drain_launch_watch(
     errpipe: &Option<ErrPipe>,
 ) -> bool {
     if let Some(ep) = errpipe {
+        let mut eintr_retries = 0u32;
         loop {
             if watch.frame_len() >= 4 || watch.eof {
                 break;
@@ -665,11 +734,13 @@ fn drain_launch_watch(
             let want = 4 - watch.frame_len();
             let mut buf = [0u8; 4];
             // Raw read on the O_NONBLOCK errpipe fd: bypasses
-            // mio readiness state (a `readable()` guard dropped
-            // by the branch arm clears the ready bit, after
-            // which `try_io` would report WouldBlock despite
-            // bytes being buffered — losing complete frames at
-            // terminal drain and misclassifying launch failure).
+            // mio readiness state. `AsyncFd::try_io` can skip
+            // the syscall and report WouldBlock when readiness
+            // has not been registered yet (e.g. exit observed
+            // before the reactor polls) despite bytes being
+            // buffered — the raw read is the authority for
+            // terminal classification. EINTR retries are
+            // bounded; terminal drains have no next attempt.
             let result = {
                 let n = unsafe {
                     libc::read(
@@ -689,14 +760,17 @@ fn drain_launch_watch(
                     watch.feed_eof();
                     break;
                 },
-                Ok(n) => watch.feed(&buf[..n]),
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::Interrupted =>
-                {
-                    // Not ready yet, or interrupted before any
-                    // byte moved: retry next drain, never a
-                    // protocol failure.
+                Ok(n) => {
+                    eintr_retries = 0;
+                    watch.feed(&buf[..n]);
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                    eintr_retries += 1;
+                    if eintr_retries > 32 {
+                        break;
+                    }
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     break;
                 },
                 Err(_) => {
@@ -852,11 +926,10 @@ async fn convert_drive(
                     },
                 }
             },
-            ready = wait_errpipe_readable(errpipe), if watch.is_pending() && errpipe.is_some() => {
+            ready = wait_errpipe_guard(errpipe), if watch.is_pending() && errpipe.is_some() => {
                 match ready {
-                    Some(Ok(())) => {
-                        // Drain what's available into the watch.
-                        drain_launch_watch(watch, errpipe);
+                    Some(Ok(mut guard)) => {
+                        drain_errpipe_guard(watch, &mut guard);
                     },
                     Some(Err(e))
                         if e.kind() == std::io::ErrorKind::Interrupted => {},

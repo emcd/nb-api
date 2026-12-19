@@ -185,6 +185,11 @@ async fn missing_interpreter_is_spawn_failed_not_missing() {
     // Resolution found the candidate; the interpreter NotFound
     // at spawn is spawn_failed, never pandoc_missing.
     assert_eq!(reason_of(&err), "spawn_failed");
+    // The buffered errno frame (written before the child's
+    // _exit, before any reactor polling) decodes to ENOENT.
+    let diag = spawn_diagnostic().expect("frame diagnostic recorded");
+    assert_eq!(diag.0, DIAG_STAGE_FRAME);
+    assert_eq!(diag.1, libc::ENOENT);
     let _ = fs::remove_dir_all(&dir);
 }
 
