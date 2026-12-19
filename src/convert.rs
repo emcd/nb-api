@@ -208,6 +208,7 @@ fn has_path_separator(program: &str) -> bool {
 /// first pre-exec step; `pid_tx` reports the child pid to the
 /// test right after fork.
 #[derive(Default)]
+#[allow(dead_code)]
 pub(super) struct SpawnSeam {
     pub(super) withhold_errpipe_eof: bool,
     pub(super) retain_stdin_writer: bool,
@@ -366,12 +367,14 @@ impl LaunchWatch {
         }
     }
 
+    #[cfg(any(unix, test))]
     fn feed(&mut self, chunk: &[u8]) {
         let want = 4usize.saturating_sub(self.frame_len);
         let take = want.min(chunk.len());
         self.frame_len += take;
     }
 
+    #[cfg(any(unix, test))]
     fn feed_eof(&mut self) {
         self.eof = true;
     }
@@ -380,6 +383,7 @@ impl LaunchWatch {
         self.proto_error = true;
     }
 
+    #[cfg(any(unix, test))]
     fn frame_len(&self) -> usize {
         self.frame_len
     }
@@ -401,6 +405,7 @@ impl LaunchWatch {
     /// Terminal-drain classification input: any frame bytes
     /// (complete or partial) or a protocol error mean exec
     /// never succeeded.
+    #[cfg(any(unix, test))]
     fn frame_present(&self) -> bool {
         self.proto_error || self.frame_len > 0
     }

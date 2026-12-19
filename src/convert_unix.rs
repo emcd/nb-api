@@ -108,7 +108,6 @@ const _: () = assert!(SCAN_BOUND.is_none());
         target_os = "openbsd"
     ))
 ))]
-
 static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(all(
@@ -121,7 +120,6 @@ static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         target_os = "openbsd"
     ))
 ))]
-
 fn acquire_spawn_lock() -> std::sync::MutexGuard<'static, ()> {
     SPAWN_LOCK
         .lock()
