@@ -27,6 +27,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   during conversions, `pthread_atfork` handler compatibility —
   see crate documentation) are disclosed here despite
   unchanged public signatures. Windows launch is unchanged.
+- Store-resolution rc read errors again match the pre-0.5.0
+  baseline: a missing rc (custom `NBRC_PATH` or default
+  `~/.nbrc`) is treated as absent and falls through per mode
+  precedence, and every other rc read failure (unreadable,
+  invalid UTF-8) hard-errors with typed `NbError::Io` naming
+  the rc path instead of warning and silently resolving to
+  the default store.
+
+#### Breaking-change audit (pre-1.0)
+
+- A missing custom `NBRC_PATH` no longer fails with
+  `ValidationError`; it falls through like a missing default
+  rc (explicit `NB_DIR` seeding wins, else the default
+  store). Consumers that classified the missing-custom case
+  locally can delete that logic.
+- An unreadable or invalid-UTF-8 rc now fails resolution
+  with `NbError::Io` in `ParseNbrc` and `EvaluateNbrc`
+  instead of warning and falling back; consumers that
+  degraded around unreadable rc files will now see the typed
+  error at first resolution, as on 0.4.x.
 
 ## [0.5.2] - 2026-12-17
 

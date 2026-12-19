@@ -38,12 +38,16 @@ pub enum ResolutionMode {
     IgnoreNbrc,
     /// Always parse the rc when present (declared AST subset,
     /// never executed); warn-and-fallback outside the subset.
-    /// The default: `nb` parity without execution.
+    /// The default: `nb` parity without execution. A missing
+    /// rc (custom or default path) is treated as absent; any
+    /// other rc read failure fails resolution with
+    /// `NbError::Io` naming the rc path.
     #[default]
     ParseNbrc,
     /// Source the rc in a private in-memory shell and take the
     /// resulting variables. Opt-in execution, exactly as `nb`
-    /// itself does.
+    /// itself does. Same missing/unreadable rc contract as
+    /// `ParseNbrc`, applied before evaluation.
     EvaluateNbrc,
 }
 
@@ -230,27 +234,19 @@ pub(crate) async fn resolve_with(
             Some(ref path) => match std::fs::read_to_string(path) {
                 Ok(text) => Some(text),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    if nbrc_path.as_ref().is_some_and(|v| !v.is_empty()) {
-                        return Err(NbError::ValidationError {
-                            reason: format!(
-                                "`NBRC_PATH` points at a missing file: `{}`",
-                                path.display()
-                            ),
-                            location: None,
-                        });
-                    }
+                    // Absent rc (custom or default path alike):
+                    // fall through to seeding/default below,
+                    // matching the pre-0.5.0 baseline.
                     tracing::debug!(
-                        "notebook store without rc file (default rc absent)"
+                        "notebook store without rc file (rc absent)"
                     );
                     None
                 },
                 Err(e) => {
-                    tracing::warn!(
-                        "notebook rc `{}` unreadable ({}); treating as absent",
-                        path.display(),
-                        e
-                    );
-                    None
+                    return Err(NbError::Io {
+                        path: path.clone(),
+                        source: e.into(),
+                    });
                 },
             },
         };

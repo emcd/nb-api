@@ -1,6 +1,8 @@
 use super::{NbrcSelection, ResolutionMode, resolve_with, select_nb_dir};
+use crate::error::{IoErrorKind, NbError};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// Parser contract: supported forms assign (last wins, empty
 /// clears, comments/quotes/ordering honored, `$NB_DIR`
@@ -490,16 +492,30 @@ async fn resolve_explicit_rc_path() {
     let none: Option<std::ffi::OsString> = None;
     let some = |v: &str| Some(std::ffi::OsString::from(v));
 
-    // Explicit missing file is a configuration error.
+    // Explicit missing file falls through like a missing
+    // default rc: no seeding resolves to the default store.
     let missing = home.join("no-such-rc");
-    resolve_with(
+    let got = resolve_with(
         ResolutionMode::ParseNbrc,
         none.clone(),
         home_opt.clone(),
         some(missing.to_str().unwrap()),
     )
     .await
-    .expect_err("explicit missing rc errors");
+    .expect("missing custom rc falls through to default store");
+    assert_eq!(got, home.join(".nb"));
+
+    // Missing custom rc with an explicit seeding: the seeding
+    // wins, exactly as a missing default rc behaves.
+    let got = resolve_with(
+        ResolutionMode::ParseNbrc,
+        some(&env_store),
+        home_opt.clone(),
+        some(missing.to_str().unwrap()),
+    )
+    .await
+    .expect("missing custom rc falls through to seeding");
+    assert_eq!(got, PathBuf::from(&env_store));
 
     // Explicit relative path is rejected.
     resolve_with(
@@ -522,16 +538,31 @@ async fn resolve_explicit_rc_path() {
     .await;
     assert!(got.is_err(), "relative store must fail: {got:?}");
 
-    // Unreadable rc (a directory) warns and behaves as absent.
-    let got = resolve_with(
-        ResolutionMode::ParseNbrc,
-        some(&env_store),
-        home_opt.clone(),
-        some(home.to_str().unwrap()),
-    )
-    .await
-    .expect("unreadable rc falls back to preset");
-    assert_eq!(got, PathBuf::from(&env_store));
+    // Unreadable rc (a directory) hard-errors typed Io naming
+    // the rc path, in both rc-reading modes; no preset
+    // fallback is taken on read failure.
+    for mode in [ResolutionMode::ParseNbrc, ResolutionMode::EvaluateNbrc] {
+        let err = resolve_with(
+            mode,
+            some(&env_store),
+            home_opt.clone(),
+            some(home.to_str().unwrap()),
+        )
+        .await
+        .expect_err("unreadable rc must hard-error");
+        match &err {
+            NbError::Io { path, source } => {
+                assert_eq!(path, &home, "Io path names the rc");
+                #[cfg(unix)]
+                assert_eq!(
+                    source.kind,
+                    IoErrorKind::Other,
+                    "directory read surfaces via the Other catch-all kind"
+                );
+            },
+            other => panic!("expected Io for directory rc, got {other:?}"),
+        }
+    }
 
     // Missing HOME with preset resolves without a default.
     let got = resolve_with(
@@ -756,4 +787,87 @@ async fn evaluate_empty_seed_keeps_export_for_children() {
         Some("/stores/seen".to_string()),
         "empty seed must stay exported (visible to printenv)"
     );
+}
+
+/// Invalid-UTF-8 regular rc hard-errors typed `Io` in Parse
+/// mode (restored baseline semantics) instead of warning and
+/// falling back to the seed/default store.
+#[tokio::test]
+async fn invalid_utf8_rc_hard_errors() {
+    let home = scratch_home("badutf8");
+    let rc = home.join("rc");
+    std::fs::write(&rc, [0xff, 0xfe]).expect("write invalid rc");
+    let err = resolve_with(
+        ResolutionMode::ParseNbrc,
+        Some(std::ffi::OsString::from("/stores/seeded")),
+        Some(home.clone()),
+        Some(std::ffi::OsString::from(rc.to_str().unwrap())),
+    )
+    .await
+    .expect_err("invalid UTF-8 rc must hard-error");
+    match &err {
+        NbError::Io { path, source } => {
+            assert_eq!(path, &rc, "Io path names the rc");
+            assert_eq!(
+                source.kind,
+                IoErrorKind::InvalidData,
+                "read_to_string invalid UTF-8 surfaces InvalidData"
+            );
+        },
+        other => panic!("expected Io for invalid-UTF-8 rc, got {other:?}"),
+    }
+}
+
+/// Downstream FIFO repro (issues/37): a one-shot FIFO rc
+/// whose single writer supplies invalid UTF-8 hard-errors
+/// typed `Io` at first resolution — never a silent default
+/// store. Bounded by a timeout so a regression wedges the
+/// test into failure instead of hanging CI.
+#[cfg(unix)]
+#[tokio::test]
+async fn fifo_invalid_utf8_rc_hard_errors() {
+    use std::io::Write;
+
+    let home = scratch_home("fiforc");
+    let fifo = home.join("rc.fifo");
+    let fifo_c =
+        std::ffi::CString::new(fifo.to_str().expect("utf8 fifo path"))
+            .expect("fifo path cstring");
+    assert_eq!(
+        unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) },
+        0,
+        "mkfifo for rc repro"
+    );
+    let writer_path = fifo.clone();
+    let writer = std::thread::spawn(move || {
+        if let Ok(mut f) =
+            std::fs::OpenOptions::new().write(true).open(&writer_path)
+        {
+            let _ = f.write_all(&[0xff, 0xfe]);
+        }
+    });
+    let resolution = tokio::time::timeout(
+        Duration::from_secs(10),
+        resolve_with(
+            ResolutionMode::ParseNbrc,
+            None,
+            Some(home.clone()),
+            Some(std::ffi::OsString::from(fifo.to_str().unwrap())),
+        ),
+    )
+    .await
+    .expect("watchdog: FIFO resolution must not wedge");
+    let _ = writer.join();
+    let err = resolution.expect_err("invalid-UTF-8 FIFO rc must hard-error");
+    match &err {
+        NbError::Io { path, source } => {
+            assert_eq!(path, &fifo, "Io path names the FIFO rc");
+            assert_eq!(
+                source.kind,
+                IoErrorKind::InvalidData,
+                "FIFO invalid UTF-8 surfaces InvalidData"
+            );
+        },
+        other => panic!("expected Io for FIFO rc, got {other:?}"),
+    }
 }
